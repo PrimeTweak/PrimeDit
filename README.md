@@ -23,4 +23,5 @@ Actions → **Build PrimeDit** → Run workflow with the link to a decrypted Red
 - **Debug**: IPA with the Compatibility tools, in the `debug` draft release
 - **Release** (default branch only): IPA and debs, in a draft release to publish
 
-The version is `Version:` in `control`. Release notes are its section in `CHANGELOG.md`.
+Release asks for the version; left empty, it is `Version:` in `control`. Release notes are its
+section in `CHANGELOG.md`.
