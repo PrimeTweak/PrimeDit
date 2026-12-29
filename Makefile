@@ -1,6 +1,6 @@
 export LOGOS_DEFAULT_GENERATOR = internal
 
-# fleXD 6.1.0 needs the iOS 26 SDK. Xcode carries it, but Theos only looks
+# fleXD needs the iOS 26 SDK. Xcode carries it, but Theos only looks
 # in its own sdks directory, so it is linked there from this file, which
 # always travels with the sources.
 SDK_LINK := $(shell \
@@ -22,7 +22,7 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = PrimeDit
 
 # fleXD (FLEX explorer), pinned and fetched into vendor/ at build time; vendor/ is ignored by git.
-FLEXD_VERSION = 6.1.0
+FLEXD_VERSION = 6.3.1
 FLEXD_DIR = vendor/fleXD
 $(shell [ -d $(FLEXD_DIR)/Classes ] || git clone --quiet --depth 1 --branch $(FLEXD_VERSION) \
   https://github.com/TimOliver/fleXD.git $(FLEXD_DIR))
