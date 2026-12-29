@@ -25,3 +25,7 @@ Actions → **Build PrimeDit** → Run workflow with the link to a decrypted Red
 
 Release asks for the version; left empty, it is `Version:` in `control`. Release notes are its
 section in `CHANGELOG.md`.
+
+## License
+
+Proprietary, free for personal use. See `LICENSE` and `THIRD_PARTY.md`.
