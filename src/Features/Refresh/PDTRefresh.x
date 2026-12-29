@@ -34,8 +34,7 @@ void PDTNoteHomeTabSelection(UITabBarController *tbc, UIViewController *vc) {
 }
 
 // Reloads fired within 2.5 s of switching back to Home are dropped.
-static BOOL PDTKeepHomeFeedWindowOpen(void) {
-    if (!gKeepHomeFeed) return NO;
+static BOOL PDTHomeJustReturned(void) {
     UITabBarController *tbc = gMainTabBar;
     if (!tbc || !PDTIsHomeTab(tbc.selectedViewController)) return NO;
     return CFAbsoluteTimeGetCurrent() - gHomeReturnTime < 2.5;
@@ -89,9 +88,12 @@ static UIViewController *PDTTopPresenter(id sender) {
 
 // Holds a user pull behind a confirmation; `proceed` replays the original call.
 static BOOL PDTInterceptPullToRefresh(id sender, void (^proceed)(void)) {
-    if (!gConfirmPullToRefresh) return NO;
     if (CFAbsoluteTimeGetCurrent() - gProgrammaticRefreshTime < 1.0) return NO;
     if (!PDTIsUserPull(sender)) return NO;
+    if (!gConfirmPullToRefresh) {
+        PDTCOMPAT_READY(PDTCompatConfirmPullRefresh);
+        return NO;
+    }
 
     PDTEndRefreshing(sender);
     UIViewController *presenter = PDTTopPresenter(sender);
@@ -109,7 +111,7 @@ static BOOL PDTInterceptPullToRefresh(id sender, void (^proceed)(void)) {
         run();
     }]];
     [presenter presentViewController:alert animated:YES completion:nil];
-    PDTCOMPAT_ACTION(PDTCompatConfirmPullRefresh, @"Prompt shown");
+    PDTCOMPAT_ACTED(PDTCompatConfirmPullRefresh, @"Prompt shown");
     return YES;
 }
 
@@ -125,6 +127,17 @@ static void PDTPerformHomeRefresh(UITabBarController *tbc, UIViewController *vc)
         [delegate tabBarController:tbc didSelectViewController:vc];
     gHomeRefreshAllowOnce = NO;
 }
+
+#if PRIMEDIT_DEBUG
+static __weak UIAlertController *gHomePrompt;
+
+void PDTDismissHomeRefreshPrompt(void) {
+    UIAlertController *prompt = gHomePrompt;
+    if (!prompt) return;
+    [prompt.presentingViewController dismissViewControllerAnimated:NO completion:nil];
+    gHomePromptVisible = NO;
+}
+#endif
 
 static void PDTPresentHomeRefreshPrompt(UITabBarController *tbc, UIViewController *vc) {
     if (!tbc || gHomePromptVisible || tbc.presentedViewController) return;
@@ -144,7 +157,10 @@ static void PDTPresentHomeRefreshPrompt(UITabBarController *tbc, UIViewControlle
         PDTPerformHomeRefresh(weakTab, weakVC);
     }]];
     [tbc presentViewController:alert animated:YES completion:nil];
-    PDTCOMPAT_ACTION(PDTCompatConfirmHomeRefresh, @"Prompt shown");
+#if PRIMEDIT_DEBUG
+    gHomePrompt = alert;
+#endif
+    PDTCOMPAT_ACTED(PDTCompatConfirmHomeRefresh, @"Prompt shown");
 }
 
 #pragma mark - Refresh method interception
@@ -156,9 +172,13 @@ typedef NS_ENUM(NSInteger, PDTRefreshHookKind) {
 
 static BOOL PDTShouldHoldRefresh(id receiver, id argument, PDTRefreshHookKind kind, void (^proceed)(void)) {
     if (kind == PDTRefreshHookKeepFeed) {
-        BOOL hold = PDTKeepHomeFeedWindowOpen() && !PDTIsUserPull(receiver);
-        PDTCOMPAT_ACTION_IF(hold, PDTCompatKeepHomeFeed, @"Reload held (%s)", object_getClassName(receiver));
-        return hold;
+        if (!PDTHomeJustReturned() || PDTIsUserPull(receiver)) return NO;
+        if (!gKeepHomeFeed) {
+            PDTCOMPAT_READY(PDTCompatKeepHomeFeed);
+            return NO;
+        }
+        PDTCOMPAT_ACTED(PDTCompatKeepHomeFeed, @"Reload held (%s)", object_getClassName(receiver));
+        return YES;
     }
     id subject = (argument && PDTScrollViewFor(argument)) ? argument : receiver;
     return PDTInterceptPullToRefresh(subject, proceed);
@@ -266,14 +286,19 @@ static void PDTInstallPullToRefreshHooks(void) {
     });
 }
 
+// Debug builds hook in either way, so the check sees an option off as well.
 void PDTInstallRefreshHooksIfNeeded(void) {
-    if (gKeepHomeFeed) PDTInstallKeepFeedHooks();
-    if (gConfirmPullToRefresh) PDTInstallPullToRefreshHooks();
+    if (gKeepHomeFeed || PRIMEDIT_DEBUG) PDTInstallKeepFeedHooks();
+    if (gConfirmPullToRefresh || PRIMEDIT_DEBUG) PDTInstallPullToRefreshHooks();
 }
 
 // Holds a second tap on Home until the refresh is confirmed; YES when held.
 BOOL PDTHoldHomeReselect(UITabBarController *tbc, UIViewController *vc) {
-    if (gHomeRefreshAllowOnce || !gConfirmHomeRefresh || !PDTIsHomeReselect(tbc, vc)) return NO;
+    if (gHomeRefreshAllowOnce || !PDTIsHomeReselect(tbc, vc)) return NO;
+    if (!gConfirmHomeRefresh) {
+        PDTCOMPAT_READY(PDTCompatConfirmHomeRefresh);
+        return NO;
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         PDTPresentHomeRefreshPrompt(tbc, vc);
     });

@@ -35,6 +35,10 @@ FISHHOOK_DIR = vendor/fishhook
 $(shell [ -f $(FISHHOOK_DIR)/fishhook.c ] || { mkdir -p $(FISHHOOK_DIR) && for f in fishhook.c fishhook.h; do \
   curl -fsSL -o $(FISHHOOK_DIR)/$$f https://raw.githubusercontent.com/facebook/fishhook/$(FISHHOOK_COMMIT)/$$f; done; })
 
+# What each source file holds, listed for the Compatibility report.
+SOURCE_PRINTS := $(shell sh packaging/source-prints.sh src vendor/Prints/PDTSourcePrints.inc 2>&1)
+$(if $(SOURCE_PRINTS),$(info Source prints: $(SOURCE_PRINTS)))
+
 # PRIME_DEBUG=1 builds Debug, with the Compatibility report; a plain make
 # builds Release.
 PRIME_DEBUG ?= 0
@@ -42,7 +46,7 @@ PRIMEDIT_VERSION := $(shell grep '^Version:' control | cut -d' ' -f2)
 
 $(TWEAK_NAME)_FILES = $(shell find src -name '*.x' -o -name '*.xm' -o -name '*.m' -o -name '*.mm' -o -name '*.c') \
                       $(FISHHOOK_DIR)/fishhook.c $(FLEXD_FILES)
-$(TWEAK_NAME)_CFLAGS = -fobjc-arc $(addprefix -I,$(shell find src -type d)) -Ivendor $(FLEXD_INCLUDES) \
+$(TWEAK_NAME)_CFLAGS = -fobjc-arc $(addprefix -I,$(shell find src -type d)) -Ivendor -Ivendor/Prints $(FLEXD_INCLUDES) \
                        -DPDT_FLEX_SOURCES=$(words $(FLEXD_FILES)) -DPRIMEDIT_DEBUG=$(PRIME_DEBUG) \
                        -DPRIMEDIT_VERSION=\"$(PRIMEDIT_VERSION)\" \
                        -Wno-module-import-in-extern-c -Wno-error \

@@ -280,13 +280,15 @@ static void PDTWalkJSON(id value, PrimeDitPrefs prefs, BOOL homeFeed, int depth)
 
     if ([value isKindOfClass:NSMutableDictionary.class]) {
         NSMutableDictionary *dict = value;
-        if (prefs.promoted) {
-            for (size_t i = 0; i < sizeof(kPDTAdArrayKeys) / sizeof(kPDTAdArrayKeys[0]); i++) {
-                NSArray *ads = dict[kPDTAdArrayKeys[i]];
-                if (![ads isKindOfClass:NSArray.class]) continue;
-                PDTCOMPAT_ACTION_IF(ads.count, PDTCompatPromoted, @"%@ cleared", kPDTAdArrayKeys[i]);
-                dict[kPDTAdArrayKeys[i]] = [NSMutableArray array];
+        for (size_t i = 0; i < sizeof(kPDTAdArrayKeys) / sizeof(kPDTAdArrayKeys[0]); i++) {
+            NSArray *ads = dict[kPDTAdArrayKeys[i]];
+            if (![ads isKindOfClass:NSArray.class]) continue;
+            if (!prefs.promoted) {
+                if (ads.count) PDTCOMPAT_READY(PDTCompatPromoted);
+                continue;
             }
+            if (ads.count) PDTCOMPAT_ACTED(PDTCompatPromoted, @"%@ cleared", kPDTAdArrayKeys[i]);
+            dict[kPDTAdArrayKeys[i]] = [NSMutableArray array];
         }
         for (id child in dict.allValues) PDTWalkJSON(child, prefs, homeFeed, depth + 1);
         return;
@@ -312,7 +314,7 @@ static void PDTWalkJSON(id value, PrimeDitPrefs prefs, BOOL homeFeed, int depth)
         if (![el isKindOfClass:NSDictionary.class]) return YES;
         PDTCompatOption reason = PDTSubtreeDropReason(el, prefs, homeFeed, 0);
         if (reason != PDTCompatOptionNone) {
-            PDTCOMPAT_ACTION(reason, @"%@", PDTCompatItemType(el));
+            PDTCOMPAT_ACTED(reason, @"%@", PDTCompatItemType(el));
             return NO;
         }
         if (mutedIDs.count) {
@@ -321,7 +323,7 @@ static void PDTWalkJSON(id value, PrimeDitPrefs prefs, BOOL homeFeed, int depth)
             NSDictionary *comment = [node isKindOfClass:NSDictionary.class] ? node : entry;
             NSString *parent = PDTNormalizedCommentID(entry[@"parentId"]) ?: PDTNormalizedCommentID(comment[@"parentId"]);
             if (parent && [mutedIDs containsObject:parent]) {
-                PDTCOMPAT_ACTION(PDTCompatMutedUsers, @"Reply to a muted user");
+                PDTCOMPAT_ACTED(PDTCompatMutedUsers, @"Reply to a muted user");
                 return NO;
             }
         }
@@ -342,11 +344,15 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs) {
         if (prefs.awards) {
             node[@"awardings"] = @[];
             node[@"isGildable"] = @NO;
-            PDTCOMPAT_ACTION(PDTCompatAwards, @"%@", typeName);
+            PDTCOMPAT_ACTED(PDTCompatAwards, @"%@", typeName);
+        } else {
+            PDTCOMPAT_READY(PDTCompatAwards);
         }
         if (prefs.scores) {
             node[@"isScoreHidden"] = @YES;
-            PDTCOMPAT_ACTION(PDTCompatVoteCounts, @"%@", typeName);
+            PDTCOMPAT_ACTED(PDTCompatVoteCounts, @"%@", typeName);
+        } else {
+            PDTCOMPAT_READY(PDTCompatVoteCounts);
         }
         if (prefs.nsfw && [node[@"isNsfw"] boolValue]) node[@"isHidden"] = @YES;
     }
@@ -354,73 +360,88 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs) {
         if (prefs.awards) {
             node[@"awardings"] = @[];
             node[@"isGildable"] = @NO;
-            PDTCOMPAT_ACTION(PDTCompatAwards, @"%@", typeName);
+            PDTCOMPAT_ACTED(PDTCompatAwards, @"%@", typeName);
+        } else {
+            PDTCOMPAT_READY(PDTCompatAwards);
         }
         if (prefs.scores) {
             node[@"isScoreHidden"] = @YES;
-            PDTCOMPAT_ACTION(PDTCompatVoteCounts, @"%@", typeName);
+            PDTCOMPAT_ACTED(PDTCompatVoteCounts, @"%@", typeName);
+        } else {
+            PDTCOMPAT_READY(PDTCompatVoteCounts);
         }
-        if (prefs.automod) {
-            NSDictionary *authorInfo = node[@"authorInfo"];
-            if ([authorInfo isKindOfClass:NSDictionary.class]) {
-                id authorId = authorInfo[@"id"];
-                if ([authorId isKindOfClass:NSString.class] && [authorId isEqualToString:@"t2_6l4z3"]) {
-                    node[@"isInitiallyCollapsed"] = @YES;
-                    PDTCOMPAT_ACTION(PDTCompatAutoMod, @"AutoMod comment collapsed");
-                }
+        NSDictionary *authorInfo = node[@"authorInfo"];
+        id authorId = [authorInfo isKindOfClass:NSDictionary.class] ? authorInfo[@"id"] : nil;
+        if ([authorId isKindOfClass:NSString.class] && [authorId isEqualToString:@"t2_6l4z3"]) {
+            if (prefs.automod) {
+                node[@"isInitiallyCollapsed"] = @YES;
+                PDTCOMPAT_ACTED(PDTCompatAutoMod, @"AutoMod comment collapsed");
+            } else {
+                PDTCOMPAT_READY(PDTCompatAutoMod);
             }
         }
     }
     else if ([typeName isEqualToString:@"CellGroup"]) {
         // Promoted: a cell group carrying an ad payload is emptied.
-        if (prefs.promoted && [node[@"adPayload"] isKindOfClass:NSDictionary.class]) {
-            node[@"cells"] = @[];
-            return;
+        if ([node[@"adPayload"] isKindOfClass:NSDictionary.class]) {
+            if (prefs.promoted) {
+                node[@"cells"] = @[];
+                PDTCOMPAT_ACTED(PDTCompatPromoted, @"Ad cell group emptied");
+                return;
+            }
+            PDTCOMPAT_READY(PDTCompatPromoted);
         }
 
         // Recommended: a group recommended outside the Popular feed is emptied.
-        if (prefs.recommended && [node[@"recommendationContext"] isKindOfClass:NSDictionary.class]) {
+        if ([node[@"recommendationContext"] isKindOfClass:NSDictionary.class]) {
             NSDictionary *recContext = node[@"recommendationContext"];
             id recTypeName = recContext[@"typeName"];
             id typeIdentifier = recContext[@"typeIdentifier"];
             if ([recTypeName isKindOfClass:NSString.class] && [typeIdentifier isKindOfClass:NSString.class]) {
                 BOOL isPopularFeed = [recTypeName isEqualToString:@"PopularRecommendationContext"] ||
                                      [typeIdentifier hasPrefix:@"global_popular"];
-                if (!isPopularFeed) {
+                if (!isPopularFeed && !prefs.recommended) PDTCOMPAT_READY(PDTCompatRecommended);
+                if (!isPopularFeed && prefs.recommended) {
                     node[@"cells"] = @[];
-                    PDTCOMPAT_ACTION(PDTCompatRecommended, @"%@ hidden=%@", recTypeName,
-                                     recContext[@"isContextHidden"] ?: @"none");
+                    PDTCOMPAT_ACTED(PDTCompatRecommended, @"%@ hidden=%@", recTypeName,
+                                    recContext[@"isContextHidden"] ?: @"none");
                     return;
                 }
             }
         }
 
         // Awards and vote counts on the group's action cells.
-        if (prefs.awards || prefs.scores) {
-            NSMutableArray *cells = node[@"cells"];
-            if ([cells isKindOfClass:NSMutableArray.class]) {
-                for (NSMutableDictionary *cell in cells) {
-                    if (![cell isKindOfClass:NSMutableDictionary.class]) continue;
-                    if ([cell[@"__typename"] isEqualToString:@"ActionCell"]) {
-                        if (prefs.awards) {
-                            cell[@"isAwardHidden"] = @YES;
-                            PDTCOMPAT_ACTION(PDTCompatAwards, @"ActionCell");
-                            id goldenInfo = cell[@"goldenUpvoteInfo"];
-                            if ([goldenInfo isKindOfClass:NSMutableDictionary.class]) {
-                                ((NSMutableDictionary *)goldenInfo)[@"isGildable"] = @NO;
-                            }
-                        }
-                        if (prefs.scores) {
-                            cell[@"isScoreHidden"] = @YES;
-                            PDTCOMPAT_ACTION(PDTCompatVoteCounts, @"ActionCell");
-                        }
+        NSMutableArray *cells = node[@"cells"];
+        if ([cells isKindOfClass:NSMutableArray.class]) {
+            for (NSMutableDictionary *cell in cells) {
+                if (![cell isKindOfClass:NSMutableDictionary.class]) continue;
+                if (![cell[@"__typename"] isEqualToString:@"ActionCell"]) continue;
+                if (prefs.awards) {
+                    cell[@"isAwardHidden"] = @YES;
+                    PDTCOMPAT_ACTED(PDTCompatAwards, @"ActionCell");
+                    id goldenInfo = cell[@"goldenUpvoteInfo"];
+                    if ([goldenInfo isKindOfClass:NSMutableDictionary.class]) {
+                        ((NSMutableDictionary *)goldenInfo)[@"isGildable"] = @NO;
                     }
+                } else {
+                    PDTCOMPAT_READY(PDTCompatAwards);
+                }
+                if (prefs.scores) {
+                    cell[@"isScoreHidden"] = @YES;
+                    PDTCOMPAT_ACTED(PDTCompatVoteCounts, @"ActionCell");
+                } else {
+                    PDTCOMPAT_READY(PDTCompatVoteCounts);
                 }
             }
         }
     }
     else if ([typeName isEqualToString:@"AdPost"]) {
-        if (prefs.promoted) node[@"isHidden"] = @YES;
+        if (prefs.promoted) {
+            node[@"isHidden"] = @YES;
+            PDTCOMPAT_ACTED(PDTCompatPromoted, @"AdPost hidden");
+        } else {
+            PDTCOMPAT_READY(PDTCompatPromoted);
+        }
     }
 }
 
@@ -467,7 +488,10 @@ static void filterGenericResponse(NSMutableDictionary *json, PrimeDitPrefs prefs
 
         if (rootDict[@"recommendations"] && prefs.recommended) {
             rootDict[@"recommendations"] = @[];
-            PDTCOMPAT_ACTION(PDTCompatRecommended, @"Recommendations list cleared");
+            PDTCOMPAT_ACTED(PDTCompatRecommended, @"Recommendations list cleared");
+        } else if ([rootDict[@"recommendations"] isKindOfClass:NSArray.class] &&
+                   [(NSArray *)rootDict[@"recommendations"] count]) {
+            PDTCOMPAT_READY(PDTCompatRecommended);
         }
 
     } else if ([root isKindOfClass:NSArray.class]) {
@@ -477,63 +501,99 @@ static void filterGenericResponse(NSMutableDictionary *json, PrimeDitPrefs prefs
 }
 
 #if PRIMEDIT_DEBUG
-// Compatibility check, on what reaches the app: posts and comments carrying the fields
-// each filter reads, list items a filter should have removed, and feed unit
-// types no filter knows.
-static void PDTCompatInspectNode(NSDictionary *node, NSString *type, BOOL homeFeed) {
+// Whether the user's options remove what an option stands for.
+static BOOL PDTPrefsHave(PrimeDitPrefs prefs, PDTCompatOption option) {
+    switch (option) {
+        case PDTCompatPromoted: return prefs.promoted;
+        case PDTCompatNSFW: return prefs.nsfw;
+        case PDTCompatSpoilers: return prefs.spoilers;
+        case PDTCompatCommunityRecs: return prefs.recommendationCarousels;
+        case PDTCompatSuggestionCards: return prefs.extraFeedCards;
+        case PDTCompatAIAnswers: return prefs.aiBoxes;
+        case PDTCompatVisitedPosts: return prefs.hideVisitedPosts;
+        case PDTCompatRemovedComments: return prefs.removedComments;
+        case PDTCompatKeywords: return prefs.keywordsEnabled;
+        case PDTCompatSubreddits: return prefs.subredditsEnabled;
+        case PDTCompatMutedUsers: return prefs.mutedUsers;
+        default: return NO;
+    }
+}
+
+// Every removing option on, as the check reads what reaches the app; a list
+// filter only with something in its list.
+static PrimeDitPrefs PDTAllRemoving(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    PrimeDitPrefs all = {0};
+    all.promoted = all.nsfw = all.spoilers = YES;
+    all.recommendationCarousels = all.extraFeedCards = all.aiBoxes = YES;
+    all.hideVisitedPosts = all.removedComments = YES;
+    all.keywordsEnabled = [defaults arrayForKey:kPrimeDitKeywords].count > 0;
+    all.subredditsEnabled = [defaults arrayForKey:kPrimeDitSubreddits].count > 0;
+    all.mutedUsers = [defaults arrayForKey:kPrimeDitMutedUsers].count > 0;
+    return all;
+}
+
+// The check, on what reaches the app: the fields each filter reads, the feed
+// cards no filter knows, and the post with the most comments for the check to open.
+static void PDTCompatInspectNode(NSDictionary *node, NSString *type, PrimeDitPrefs all, BOOL homeFeed) {
     if ([type hasSuffix:@"FeedUnit"]) {
-        PrimeDitPrefs all = {0};
-        all.recommendationCarousels = YES;
-        all.extraFeedCards = YES;
-        all.aiBoxes = YES;
-        PDTCompatRecordFeedUnit(type, PDTFeedUnitDropReason(node, all) != PDTCompatOptionNone);
+        if (PDTFeedUnitDropReason(node, all) == PDTCompatOptionNone) PDTCompatRecordFeedUnit(type);
         return;
     }
     BOOL isPost = [type isEqualToString:@"SubredditPost"] || [type isEqualToString:@"ProfilePost"];
     BOOL isComment = [type isEqualToString:@"Comment"];
     if (!isPost && !isComment) return;
     NSDictionary *author = [node[@"authorInfo"] isKindOfClass:NSDictionary.class] ? node[@"authorInfo"] : nil;
-    PDTCompatRecordSentinel(PDTCompatMutedUsers, author[@"displayName"] != nil || author[@"prefixedName"] != nil);
+    PDTCompatRecordField(PDTCompatMutedUsers, @"authorInfo.displayName",
+                         author[@"displayName"] != nil || author[@"prefixedName"] != nil);
     if (isComment) {
-        PDTCompatRecordSentinel(PDTCompatAutoMod, author[@"id"] != nil);
+        PDTCompatRecordField(PDTCompatAutoMod, @"authorInfo.id", author[@"id"] != nil);
         return;
     }
-    PDTCompatRecordSentinel(PDTCompatNSFW, node[@"isNsfw"] != nil || node[@"over18"] != nil || node[@"over_18"] != nil ||
-                                     node[@"isAdultContent"] != nil || node[@"isNSFW"] != nil);
-    PDTCompatRecordSentinel(PDTCompatSpoilers, node[@"isSpoiler"] != nil);
+    PDTCompatRecordField(PDTCompatNSFW, @"isNsfw", node[@"isNsfw"] != nil || node[@"over18"] != nil ||
+                                                       node[@"over_18"] != nil || node[@"isAdultContent"] != nil ||
+                                                       node[@"isNSFW"] != nil);
+    PDTCompatRecordField(PDTCompatSpoilers, @"isSpoiler", node[@"isSpoiler"] != nil);
     NSDictionary *subreddit = [node[@"subreddit"] isKindOfClass:NSDictionary.class] ? node[@"subreddit"] : nil;
-    PDTCompatRecordSentinel(PDTCompatSubreddits, node[@"prefixedName"] != nil || subreddit[@"name"] != nil ||
-                                           subreddit[@"prefixedName"] != nil);
-    if (homeFeed) PDTCompatRecordSentinel(PDTCompatVisitedPosts, node[@"isVisited"] != nil);
+    PDTCompatRecordField(PDTCompatSubreddits, @"subreddit.name", node[@"prefixedName"] != nil ||
+                                                                     subreddit[@"name"] != nil ||
+                                                                     subreddit[@"prefixedName"] != nil);
+    if (homeFeed) PDTCompatRecordField(PDTCompatVisitedPosts, @"isVisited", node[@"isVisited"] != nil);
+    id comments = node[@"commentCount"];
+    if ([comments isKindOfClass:NSNumber.class] && !PDTDictTruthy(node[@"isNsfw"]))
+        PDTCompatNotePost(node[@"permalink"], [comments integerValue]);
 }
 
-static void PDTCompatInspectJSON(id value, PrimeDitPrefs prefs, BOOL homeFeed, int depth) {
+// An item left in a list that an option on should have removed is a failure; one
+// that an option off would have removed proves that option ready.
+static void PDTCompatInspectJSON(id value, PrimeDitPrefs prefs, PrimeDitPrefs all, BOOL homeFeed, int depth) {
     if (depth > 48) return;
     if ([value isKindOfClass:NSArray.class]) {
         for (id child in (NSArray *)value) {
             if ([child isKindOfClass:NSDictionary.class]) {
-                PDTCompatOption missed = PDTSubtreeDropReason(child, prefs, homeFeed, 0);
-                if (missed != PDTCompatOptionNone) PDTCompatRecordAnomaly(missed, @"An item it should remove reached the app");
+                PDTCompatOption match = PDTSubtreeDropReason(child, all, homeFeed, 0);
+                if (match != PDTCompatOptionNone && PDTPrefsHave(prefs, match))
+                    PDTCOMPAT_FAIL(match, @"An item it should remove reached the app (%@)", PDTCompatItemType(child));
+                else if (match != PDTCompatOptionNone)
+                    PDTCOMPAT_READY(match);
             }
-            PDTCompatInspectJSON(child, prefs, homeFeed, depth + 1);
+            PDTCompatInspectJSON(child, prefs, all, homeFeed, depth + 1);
         }
         return;
     }
     if (![value isKindOfClass:NSDictionary.class]) return;
     NSDictionary *node = value;
     NSString *type = node[@"__typename"];
-    if ([type isKindOfClass:NSString.class]) PDTCompatInspectNode(node, type, homeFeed);
-    for (id child in node.allValues) PDTCompatInspectJSON(child, prefs, homeFeed, depth + 1);
+    if ([type isKindOfClass:NSString.class]) PDTCompatInspectNode(node, type, all, homeFeed);
+    for (id child in node.allValues) PDTCompatInspectJSON(child, prefs, all, homeFeed, depth + 1);
 }
 
-#define PDTCOMPAT_INSPECT(json, prefs, homeFeed)                          \
-  do {                                                               \
-    if (PDTCompatActive) PDTCompatInspectJSON((json), (prefs), (homeFeed), 0); \
-  } while (0)
+#define PDTCOMPAT_INSPECT(json, prefs, homeFeed) \
+    PDTCompatInspectJSON((json), (prefs), PDTAllRemoving(), (homeFeed), 0)
 #else
 #define PDTCOMPAT_INSPECT(json, prefs, homeFeed) \
-  do {                                      \
-  } while (0)
+    do {                                         \
+    } while (0)
 #endif
 
 %hook NSURLSession
@@ -676,15 +736,17 @@ static void PDTCompatInspectJSON(id value, PrimeDitPrefs prefs, BOOL homeFeed, i
                     BOOL resolved = (adContainer != nil);
                     PDT_RECORD_DATA_PATH(@"PdpCommentsAds", @"data.*.pdpCommentsAds", resolved, json, PDTDataShapeCommentsAds);
 
+                    BOOL hasAds = [adContainer[@"pdpCommentsAds"] isKindOfClass:NSArray.class] &&
+                                  [(NSArray *)adContainer[@"pdpCommentsAds"] count] > 0;
                     if (prefs.promoted) {
                         if (resolved) {
-                            PDTCOMPAT_ACTION_IF([adContainer[@"pdpCommentsAds"] isKindOfClass:NSArray.class] &&
-                                                [(NSArray *)adContainer[@"pdpCommentsAds"] count] > 0,
-                                           PDTCompatPromoted, @"Comment ads cleared");
+                            if (hasAds) PDTCOMPAT_ACTED(PDTCompatPromoted, @"Comment ads cleared");
                             adContainer[@"pdpCommentsAds"] = @[];
                         } else {
                             filterGenericResponse(json, prefs);
                         }
+                    } else if (hasAds) {
+                        PDTCOMPAT_READY(PDTCompatPromoted);
                     }
                 } else {
                     // Unknown operation (e.g. ProfileFeedSdui): use the generic filter.

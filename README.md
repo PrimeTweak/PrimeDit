@@ -91,8 +91,8 @@ PrimeDit adds the switches Reddit never had, inside Reddit’s own settings. On,
 
 <table>
 <tbody><tr><td nowrap><img src="images/icons/backup-and-reset.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Backup &amp; reset</b><br>Export your settings to a file and import them on another phone. Clear the cache by hand, at launch, daily or weekly. Or start over.</td></tr></tbody>
-<tbody><tr><td nowrap><img src="images/icons/compatibility.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Compatibility</b><br>After a Reddit update, turn on <em>Record activity</em> and use Reddit: the report lists what broke. Debug builds only.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/flex-explorer.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>FLEX explorer</b><br>A developer tool that inspects what is on screen.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/compatibility.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Compatibility</b><br>After a Reddit update, a tour of the app checks every option and lists what broke. Debug builds only.</td></tr></tbody>
 </table>
 
 ## Installation
@@ -104,7 +104,7 @@ PrimeDit adds the switches Reddit never had, inside Reddit’s own settings. On,
 ## Information
 
 <table>
-<tbody><tr><td><b>Compatibility</b></td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0">Reddit 2026.38.0, iOS 16.0 or later</td></tr></tbody>
+<tbody><tr><td><b>Compatibility</b></td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0">Reddit 2026.50.0, iOS 16.0 or later</td></tr></tbody>
 <tbody><tr><td><b>Language</b></td><td>English</td></tr></tbody>
 <tbody><tr><td><b>Data</b></td><td>Nothing is collected and no server is contacted. Your settings stay on your phone.</td></tr></tbody>
 <tbody><tr><td><b>Files</b></td><td>IPA to sideload, rootless and rootful .deb</td></tr></tbody>

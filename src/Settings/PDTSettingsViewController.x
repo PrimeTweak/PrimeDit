@@ -3,6 +3,11 @@
 #import "PDTDataPaths.h"
 #import "PDTCache.h"
 #import "PDTCompatibility.h"
+#if PRIMEDIT_DEBUG
+#import "PDTCheckList.h"
+#import "PDTProofs.h"
+#import "PDTTour.h"
+#endif
 
 #import "PDTIcons.h"
 extern NSArray<UIColor *> *PDTPaletteColors(NSInteger index);
@@ -1392,7 +1397,7 @@ static NSString *const kPDTClearCacheMessage =
         }
     }
     postPrefsUpdatedNotification();
-    PDTCOMPAT_ACTION(PDTCompatBackup, @"Imported %lu settings", (unsigned long)applied);
+    PDTCOMPAT_ACTED(PDTCompatBackup, @"Imported %lu settings", (unsigned long)applied);
     PDTPresentAlert(self, @"Settings imported",
                     [NSString stringWithFormat:@"%lu settings applied.", (unsigned long)applied]);
 }
@@ -1419,7 +1424,7 @@ static NSString *const kPDTClearCacheMessage =
         PDTPresentAlert(self, @"Export failed", @"The settings file could not be written.");
         return;
     }
-    PDTCOMPAT_ACTION(PDTCompatBackup, @"Exported %lu settings", (unsigned long)config.count);
+    PDTCOMPAT_ACTED(PDTCompatBackup, @"Exported %lu settings", (unsigned long)config.count);
     UIActivityViewController *share =
             [[UIActivityViewController alloc] initWithActivityItems:@[ [NSURL fileURLWithPath:path] ]
                                               applicationActivities:nil];
@@ -1446,7 +1451,7 @@ static NSString *const kPDTClearCacheMessage =
         for (NSString *key in PDTConfigKeys()) [defaults removeObjectForKey:key];
         [defaults setBool:YES forKey:kPrimeDitPromoted];
         postPrefsUpdatedNotification();
-        PDTCOMPAT_ACTION(PDTCompatBackup, @"Reset to defaults");
+        PDTCOMPAT_ACTED(PDTCompatBackup, @"Reset to defaults");
         if (weakSelf) PDTPresentAlert(weakSelf, @"Settings reset", @"Every option is back to its default.");
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -1464,7 +1469,7 @@ static NSString *const kPDTClearCacheMessage =
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             PDTClearRedditCache();
             dispatch_async(dispatch_get_main_queue(), ^{
-                PDTCOMPAT_ACTION(PDTCompatBackup, @"Cache cleared");
+                PDTCOMPAT_ACTED(PDTCompatBackup, @"Cache cleared");
                 PDTBackupViewController *strongSelf = weakSelf;
                 if (!strongSelf) return;
                 [strongSelf refreshCacheSize];
@@ -1486,45 +1491,218 @@ static UIImage *PDTSymbol(NSString *name) {
 }
 
 #if PRIMEDIT_DEBUG
-#pragma mark - Compatibility pages
+#pragma mark - Compatibility page
 
-static UIImage *PDTVerdictSymbol(PDTCompatVerdict verdict) {
+static const CGFloat kPDTCardInset = 20.0;
+static const CGFloat kPDTDiscSize = 60.0;
+static const CGFloat kPDTMeterHeight = 8.0;
+static const CGFloat kPDTButtonHeight = 44.0;
+
+static NSString *PDTVerdictName(PDTVerdict verdict) {
     switch (verdict) {
-        case PDTCompatVerdictWorking: return PDTSymbol(@"checkmark.circle");
-        case PDTCompatVerdictBroken: return PDTSymbol(@"xmark.circle");
-        case PDTCompatVerdictNotSeen: return PDTSymbol(@"circle.dashed");
-        default: return PDTSymbol(@"minus.circle");
+        case PDTVerdictWorking: return @"Working";
+        case PDTVerdictBroken: return @"Broken";
+        default: return @"Not tested";
     }
 }
 
-static UIColor *PDTVerdictColor(PDTCompatVerdict verdict) {
+static UIImage *PDTVerdictSymbol(PDTVerdict verdict) {
     switch (verdict) {
-        case PDTCompatVerdictWorking: return UIColor.systemGreenColor;
-        case PDTCompatVerdictBroken: return UIColor.systemRedColor;
-        default: return UIColor.tertiaryLabelColor;
+        case PDTVerdictWorking: return PDTSymbol(@"checkmark.circle");
+        case PDTVerdictBroken: return PDTSymbol(@"xmark.circle");
+        default: return PDTSymbol(@"circle.dashed");
     }
 }
 
-static NSInteger PDTBrokenCount(NSArray<PDTCompatResult *> *results) {
-    NSInteger broken = 0;
-    for (PDTCompatResult *result in results)
-        if (result.verdict == PDTCompatVerdictBroken) broken++;
-    return broken;
+static NSString *PDTProblemsText(NSUInteger count) {
+    return [NSString stringWithFormat:@"%lu problem%@", (unsigned long)count, count == 1 ? @"" : @"s"];
 }
 
-// Report row: verdict symbol in the icon column, the name, then what was recorded
-// on as many lines as it takes; a button copies an address when there is one.
-@interface PDTReportCell : UITableViewCell
-- (void)configureWithResult:(PDTCompatResult *)result;
+// "today", or the day as "Oct 23".
+static NSString *PDTDayText(NSDate *date) {
+    if ([NSCalendar.currentCalendar isDateInToday:date]) return @"today";
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US"];
+    [formatter setLocalizedDateFormatFromTemplate:@"MMMd"];
+    return [formatter stringFromDate:date];
+}
+
+static NSString *PDTHistoryText(void) {
+    NSString *version = PDTDayText(PDTProofSince(NO));
+    NSString *build = PDTDayText(PDTProofSince(YES));
+    if ([version isEqualToString:build]) return [NSString stringWithFormat:@"Counting since %@.", version];
+    return [NSString stringWithFormat:@"Counting since %@ \u00b7 this build since %@.", version, build];
+}
+
+static UILabel *PDTCenteredLine(NSString *text, UIFont *font, UIColor *color) {
+    UILabel *label = [[UILabel alloc] init];
+    label.text = text;
+    label.font = font;
+    label.textColor = color;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.numberOfLines = 0;
+    return label;
+}
+
+// What the page is for, then a card with the verdict, how many options were seen
+// working, and the button that checks the others.
+@interface PDTVerdictHead : UIView
+@property(nonatomic, readonly) UIButton *check;
+- (instancetype)initWithResults:(NSArray<PDTCheckResult *> *)results;
+- (CGFloat)fitWidth:(CGFloat)width;
 @end
 
-@implementation PDTReportCell {
-    UIImageView *_iconView;
+@implementation PDTVerdictHead {
+    UILabel *_intro;
+    UIView *_card;
+    UIView *_disc;
+    UIImageView *_mark;
+    UILabel *_verdict;
+    UILabel *_subline;
+    UIView *_meter;
+    NSArray<UIView *> *_parts;
+    NSArray<NSNumber *> *_shares;
+    UILabel *_caption;
+}
+
+- (instancetype)initWithResults:(NSArray<PDTCheckResult *> *)results {
+    self = [super initWithFrame:CGRectZero];
+    if (!self) return nil;
+    self.backgroundColor = UIColor.systemBackgroundColor;
+    NSUInteger broken = PDTCheckCount(results, PDTVerdictBroken);
+    NSUInteger working = PDTCheckCount(results, PDTVerdictWorking);
+    NSUInteger waiting = PDTCheckCount(results, PDTVerdictNotTested);
+    NSUInteger options = PDTCheckOptionCount(results);
+    NSString *version = PDTRedditVersion();
+
+    UIColor *tone = UIColor.systemGreenColor;
+    NSString *symbol = @"checkmark";
+    NSString *verdict = [@"Compatible with Reddit " stringByAppendingString:version];
+    if (broken > 0) {
+        tone = UIColor.systemRedColor;
+        symbol = @"xmark";
+        verdict = [NSString stringWithFormat:@"%@ with Reddit %@", PDTProblemsText(broken), version];
+    } else if (PDTProofCheckIsDue()) {
+        tone = UIColor.systemOrangeColor;
+        symbol = @"exclamationmark";
+        verdict = [NSString stringWithFormat:@"Reddit %@ not checked yet", version];
+    }
+
+    _intro = PDTCenteredLine(@"Check every option still works after a Reddit update.", PDTSettingsFont(15.0, NO),
+                             PDTSecondaryColor());
+    _intro.textAlignment = NSTextAlignmentNatural;
+    _card = [[UIView alloc] init];
+    _card.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    _card.layer.cornerRadius = 14.0;
+    _card.layer.cornerCurve = kCACornerCurveContinuous;
+
+    _disc = [[UIView alloc] init];
+    _disc.backgroundColor = [tone colorWithAlphaComponent:0.14];
+    _disc.layer.cornerRadius = kPDTDiscSize / 2.0;
+    UIImageSymbolConfiguration *size =
+            [UIImageSymbolConfiguration configurationWithPointSize:26.0 weight:UIImageSymbolWeightBold];
+    _mark = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol withConfiguration:size]];
+    _mark.contentMode = UIViewContentModeCenter;
+    _mark.tintColor = tone;
+    [_disc addSubview:_mark];
+
+    UIFont *small = PDTSettingsFont(12.0, NO);
+    _verdict = PDTCenteredLine(verdict, PDTSettingsFont(17.0, YES), PDTPrimaryColor());
+    _subline = PDTCenteredLine([NSString stringWithFormat:@"iOS %@ \u00b7 %lu options \u00b7 %lu data checks",
+                                                          UIDevice.currentDevice.systemVersion, (unsigned long)options,
+                                                          (unsigned long)(results.count - options)],
+                               small, PDTSecondaryColor());
+
+    // Seen working, not tested yet, broken.
+    _meter = [[UIView alloc] init];
+    _shares = @[ @(working), @(waiting), @(broken) ];
+    NSMutableArray<UIView *> *parts = [NSMutableArray array];
+    for (UIColor *color in @[ UIColor.systemGreenColor, UIColor.systemGray4Color, UIColor.systemRedColor ]) {
+        UIView *part = [[UIView alloc] init];
+        part.backgroundColor = color;
+        part.layer.cornerRadius = kPDTMeterHeight / 2.0;
+        [_meter addSubview:part];
+        [parts addObject:part];
+    }
+    _parts = parts;
+    NSMutableString *caption = [NSMutableString stringWithFormat:@"%lu of %lu seen working", (unsigned long)working,
+                                                                 (unsigned long)results.count];
+    if (broken > 0) [caption appendFormat:@" \u00b7 %lu broken", (unsigned long)broken];
+    if (waiting > 0) [caption appendFormat:@" \u00b7 %lu to check", (unsigned long)waiting];
+    _caption = PDTCenteredLine(caption, small, PDTSecondaryColor());
+
+    // A capsule, as Reddit draws its buttons, in the dark of its text.
+    _check = [UIButton buttonWithType:UIButtonTypeSystem];
+    _check.backgroundColor = PDTPrimaryColor();
+    _check.tintColor = UIColor.systemBackgroundColor;
+    _check.layer.cornerRadius = kPDTButtonHeight / 2.0;
+    _check.titleLabel.font = PDTSettingsFont(16.0, YES);
+    [_check setTitle:@"Check options" forState:UIControlStateNormal];
+
+    for (UIView *part in @[ _disc, _verdict, _subline, _meter, _caption, _check ]) [_card addSubview:part];
+    [self addSubview:_intro];
+    [self addSubview:_card];
+    return self;
+}
+
+static CGFloat PDTPlaceLine(UILabel *line, CGFloat top, CGFloat room) {
+    CGFloat height = ceil([line sizeThatFits:CGSizeMake(room, CGFLOAT_MAX)].height);
+    line.frame = CGRectMake(kPDTCardInset, top, room, height);
+    return top + height;
+}
+
+// Lays everything out at that width, in line with the rows, and returns the height it takes.
+- (CGFloat)fitWidth:(CGFloat)width {
+    CGFloat margin = kPDTPlainTextInset;
+    CGFloat inner = width - 2.0 * margin;
+    CGFloat room = inner - 2.0 * kPDTCardInset;
+    CGFloat introHeight = ceil([_intro sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height);
+    _intro.frame = CGRectMake(margin, 8.0, inner, introHeight);
+
+    _disc.frame = CGRectMake((inner - kPDTDiscSize) / 2.0, 22.0, kPDTDiscSize, kPDTDiscSize);
+    _mark.frame = _disc.bounds;
+    CGFloat next = PDTPlaceLine(_verdict, CGRectGetMaxY(_disc.frame) + 12.0, room);
+    next = PDTPlaceLine(_subline, next + 3.0, room);
+    _meter.frame = CGRectMake(kPDTCardInset, next + 16.0, room, kPDTMeterHeight);
+    [self fillMeter];
+    next = PDTPlaceLine(_caption, CGRectGetMaxY(_meter.frame) + 8.0, room);
+    _check.frame = CGRectMake(kPDTCardInset, next + 16.0, room, kPDTButtonHeight);
+    CGFloat height = CGRectGetMaxY(_check.frame) + kPDTCardInset;
+    _card.frame = CGRectMake(margin, CGRectGetMaxY(_intro.frame) + 14.0, inner, height);
+    return CGRectGetMaxY(_card.frame) + 8.0;
+}
+
+// The shares side by side, 2 points apart.
+- (void)fillMeter {
+    CGFloat total = 0.0, shown = 0.0;
+    for (NSNumber *share in _shares) {
+        total += share.doubleValue;
+        shown += share.doubleValue > 0.0 ? 1.0 : 0.0;
+    }
+    CGFloat room = _meter.bounds.size.width - 2.0 * MAX(shown - 1.0, 0.0);
+    CGFloat left = 0.0;
+    for (NSUInteger index = 0; index < _parts.count; index++) {
+        CGFloat share = _shares[index].doubleValue;
+        CGFloat length = total > 0.0 ? floor(room * share / total) : 0.0;
+        _parts[index].hidden = share <= 0.0;
+        _parts[index].frame = CGRectMake(left, 0.0, length, kPDTMeterHeight);
+        if (share > 0.0) left += length + 2.0;
+    }
+}
+
+@end
+
+// One option of a verdict list: its name, what is missing or still to see, and
+// what its setting shows; a button copies the address Reddit moved its data to.
+@interface PDTResultCell : UITableViewCell
+- (void)configureWithResult:(PDTCheckResult *)result;
+@end
+
+@implementation PDTResultCell {
     UILabel *_titleLabel;
     UILabel *_detailLabel;
+    UILabel *_stateLabel;
     UIButton *_button;
-    NSLayoutConstraint *_textToButton;
-    NSLayoutConstraint *_textToEdge;
     NSString *_clipboardText;
     NSString *_clipboardTitle;
 }
@@ -1535,12 +1713,9 @@ static NSInteger PDTBrokenCount(NSArray<PDTCompatResult *> *results) {
     self.selectionStyle = UITableViewCellSelectionStyleNone;
     self.backgroundColor = UIColor.systemBackgroundColor;
 
-    _iconView = [[UIImageView alloc] init];
-    _iconView.contentMode = UIViewContentModeCenter;
-    _iconView.translatesAutoresizingMaskIntoConstraints = NO;
-
     _titleLabel = [[UILabel alloc] init];
     _titleLabel.font = PDTSettingsFont(17.0, NO);
+    _titleLabel.textColor = PDTPrimaryColor();
     _titleLabel.numberOfLines = 0;
     _detailLabel = [[UILabel alloc] init];
     _detailLabel.font = PDTSettingsFont(12.0, NO);
@@ -1549,6 +1724,13 @@ static NSInteger PDTBrokenCount(NSArray<PDTCompatResult *> *results) {
     text.axis = UILayoutConstraintAxisVertical;
     text.spacing = 2.0;
     text.translatesAutoresizingMaskIntoConstraints = NO;
+
+    _stateLabel = [[UILabel alloc] init];
+    _stateLabel.font = PDTSettingsFont(16.0, NO);
+    _stateLabel.textColor = PDTSecondaryColor();
+    [_stateLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_stateLabel setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                                 forAxis:UILayoutConstraintAxisHorizontal];
 
     UIButtonConfiguration *config = [UIButtonConfiguration grayButtonConfiguration];
     config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
@@ -1563,48 +1745,41 @@ static NSInteger PDTBrokenCount(NSArray<PDTCompatResult *> *results) {
     _button = [UIButton buttonWithConfiguration:config primaryAction:nil];
     [_button addTarget:self action:@selector(putOnClipboard) forControlEvents:UIControlEventTouchUpInside];
     [_button setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    _button.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIStackView *trailing = [[UIStackView alloc] initWithArrangedSubviews:@[ _stateLabel, _button ]];
+    trailing.alignment = UIStackViewAlignmentCenter;
+    trailing.spacing = 8.0;
+    trailing.translatesAutoresizingMaskIntoConstraints = NO;
 
     UIView *content = self.contentView;
-    [content addSubview:_iconView];
     [content addSubview:text];
-    [content addSubview:_button];
+    [content addSubview:trailing];
     NSLayoutConstraint *minHeight = [content.heightAnchor constraintGreaterThanOrEqualToConstant:kPDTRowHeight];
     minHeight.priority = UILayoutPriorityRequired - 1;
-    _textToButton = [text.trailingAnchor constraintLessThanOrEqualToAnchor:_button.leadingAnchor constant:-12.0];
-    _textToEdge = [text.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.0];
     [NSLayoutConstraint activateConstraints:@[
         minHeight,
-        _textToEdge,
-        [_iconView.centerXAnchor constraintEqualToAnchor:content.leadingAnchor constant:kPDTIconCenterX],
-        [_iconView.centerYAnchor constraintEqualToAnchor:_titleLabel.centerYAnchor],
-        [_iconView.widthAnchor constraintEqualToConstant:kPDTIconBox],
-        [_iconView.heightAnchor constraintEqualToConstant:kPDTIconBox],
-        [text.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:kPDTTextInset],
+        [text.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:kPDTPlainTextInset],
         [text.topAnchor constraintGreaterThanOrEqualToAnchor:content.topAnchor constant:11.0],
         [text.bottomAnchor constraintLessThanOrEqualToAnchor:content.bottomAnchor constant:-11.0],
         [text.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
-        [_button.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-kPDTChevronColumnInset],
-        [_button.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
+        [text.trailingAnchor constraintLessThanOrEqualToAnchor:trailing.leadingAnchor constant:-12.0],
+        [trailing.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-kPDTChevronColumnInset],
+        [trailing.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
       ]];
     return self;
 }
 
-- (void)configureWithResult:(PDTCompatResult *)result {
-    _iconView.image = PDTVerdictSymbol(result.verdict);
-    _iconView.tintColor = PDTVerdictColor(result.verdict);
+- (void)configureWithResult:(PDTCheckResult *)result {
     _titleLabel.text = result.title;
-    _titleLabel.textColor = result.verdict == PDTCompatVerdictOff ? PDTSecondaryColor() : PDTPrimaryColor();
     _detailLabel.text = result.detail;
     _detailLabel.hidden = result.detail.length == 0;
-    _detailLabel.textColor = result.verdict == PDTCompatVerdictBroken ? UIColor.systemRedColor : PDTSecondaryColor();
+    _detailLabel.textColor = result.verdict == PDTVerdictBroken ? UIColor.systemRedColor : PDTSecondaryColor();
+    _stateLabel.text = result.state;
+    _stateLabel.hidden = result.state.length == 0;
     _clipboardText = [result.clipboardText copy];
     _clipboardTitle = [result.clipboardTitle copy];
-    BOOL copyable = _clipboardText.length > 0;
     [self setButtonTitle:_clipboardTitle];
-    _button.hidden = !copyable;
-    _textToButton.active = copyable;
-    _textToEdge.active = !copyable;
+    _button.hidden = _clipboardText.length == 0;
 }
 
 - (void)setButtonTitle:(NSString *)title {
@@ -1618,159 +1793,48 @@ static NSInteger PDTBrokenCount(NSArray<PDTCompatResult *> *results) {
     UIPasteboard.generalPasteboard.string = _clipboardText;
     NSString *title = _clipboardTitle;
     [self setButtonTitle:@"Copied"];
-    __weak PDTReportCell *weakSelf = self;
+    __weak PDTResultCell *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        PDTReportCell *cell = weakSelf;
+        PDTResultCell *cell = weakSelf;
         if (cell && [cell->_clipboardTitle isEqualToString:title]) [cell setButtonTitle:title];
     });
 }
 @end
 
-static UIView *PDTReportCount(NSInteger count, NSString *label, UIColor *color) {
-    UILabel *number = [[UILabel alloc] init];
-    number.font = PDTSettingsFont(20.0, YES);
-    number.textColor = color;
-    number.textAlignment = NSTextAlignmentCenter;
-    number.text = [NSString stringWithFormat:@"%ld", (long)count];
-    UILabel *caption = [[UILabel alloc] init];
-    caption.font = PDTSettingsFont(11.0, NO);
-    caption.textColor = PDTSecondaryColor();
-    caption.textAlignment = NSTextAlignmentCenter;
-    caption.text = label;
-    UIView *tile = [[UIView alloc] init];
-    tile.backgroundColor = UIColor.secondarySystemBackgroundColor;
-    tile.layer.cornerRadius = 10.0;
-    for (UILabel *text in @[ number, caption ]) {
-        text.translatesAutoresizingMaskIntoConstraints = NO;
-        [tile addSubview:text];
-        [NSLayoutConstraint activateConstraints:@[
-            [text.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor],
-            [text.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor],
-          ]];
-    }
-    [NSLayoutConstraint activateConstraints:@[
-        [tile.heightAnchor constraintEqualToConstant:58.0],
-        [number.topAnchor constraintEqualToAnchor:tile.topAnchor constant:8.0],
-        [number.heightAnchor constraintEqualToConstant:24.0],
-        [caption.topAnchor constraintEqualToAnchor:tile.topAnchor constant:34.0],
-        [caption.heightAnchor constraintEqualToConstant:14.0],
-      ]];
-    return tile;
-}
+#pragma mark - The options of one verdict
 
-// Report summary: a centered verdict disc, headline and recording line, then one tile per verdict.
-static UIView *PDTReportSummaryView(NSArray<PDTCompatResult *> *results) {
-    NSInteger counts[4] = {0, 0, 0, 0};
-    for (PDTCompatResult *result in results)
-        if (result.verdict >= PDTCompatVerdictOff && result.verdict <= PDTCompatVerdictBroken) counts[result.verdict]++;
-    NSInteger broken = counts[PDTCompatVerdictBroken];
-    NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"";
-    UIColor *tone = broken ? UIColor.systemRedColor : UIColor.systemGreenColor;
+@interface PDTVerdictListViewController : UITableViewController
+@property(nonatomic) PDTVerdict verdict;
+@end
 
-    UIView *disc = [[UIView alloc] init];
-    disc.backgroundColor = [tone colorWithAlphaComponent:0.14];
-    disc.layer.cornerRadius = 30.0;
-    disc.translatesAutoresizingMaskIntoConstraints = NO;
-    UIImageSymbolConfiguration *markSize =
-            [UIImageSymbolConfiguration configurationWithPointSize:26.0 weight:UIImageSymbolWeightBold];
-    UIImageView *mark =
-            [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:(broken ? @"xmark" : @"checkmark")
-                                                        withConfiguration:markSize]];
-    mark.tintColor = tone;
-    mark.translatesAutoresizingMaskIntoConstraints = NO;
-    [disc addSubview:mark];
-
-    UILabel *headline = [[UILabel alloc] init];
-    headline.font = PDTSettingsFont(17.0, YES);
-    headline.textColor = PDTPrimaryColor();
-    headline.textAlignment = NSTextAlignmentCenter;
-    headline.numberOfLines = 0;
-    headline.text = broken ? [NSString stringWithFormat:@"%ld problem%@ with Reddit %@", (long)broken,
-                                                        broken == 1 ? @"" : @"s", version]
-                           : [NSString stringWithFormat:@"Compatible with Reddit %@", version];
-    UILabel *subline = [[UILabel alloc] init];
-    subline.font = PDTSettingsFont(12.0, NO);
-    subline.textColor = PDTSecondaryColor();
-    subline.textAlignment = NSTextAlignmentCenter;
-    subline.numberOfLines = 0;
-    subline.text = [NSString stringWithFormat:@"iOS %@ \u00b7 %@", UIDevice.currentDevice.systemVersion,
-                                              PDTCompatRecordingText()];
-
-    UIStackView *tiles = [[UIStackView alloc] initWithArrangedSubviews:@[
-        PDTReportCount(broken, @"Broken", broken ? UIColor.systemRedColor : PDTSecondaryColor()),
-        PDTReportCount(counts[PDTCompatVerdictWorking], @"Working", UIColor.systemGreenColor),
-        PDTReportCount(counts[PDTCompatVerdictNotSeen], @"Not seen", PDTPrimaryColor()),
-        PDTReportCount(counts[PDTCompatVerdictOff], @"Off", UIColor.tertiaryLabelColor),
-      ]];
-    tiles.distribution = UIStackViewDistributionFillEqually;
-    tiles.spacing = 8.0;
-
-    UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[ disc, headline, subline, tiles ]];
-    all.axis = UILayoutConstraintAxisVertical;
-    all.alignment = UIStackViewAlignmentCenter;
-    [all setCustomSpacing:12.0 afterView:disc];
-    [all setCustomSpacing:2.0 afterView:headline];
-    [all setCustomSpacing:14.0 afterView:subline];
-    all.translatesAutoresizingMaskIntoConstraints = NO;
-    UIView *container = [[UIView alloc] init];
-    container.backgroundColor = UIColor.systemBackgroundColor;
-    [container addSubview:all];
-    [NSLayoutConstraint activateConstraints:@[
-        [disc.widthAnchor constraintEqualToConstant:60.0],
-        [disc.heightAnchor constraintEqualToConstant:60.0],
-        [mark.centerXAnchor constraintEqualToAnchor:disc.centerXAnchor],
-        [mark.centerYAnchor constraintEqualToAnchor:disc.centerYAnchor],
-        [headline.widthAnchor constraintEqualToAnchor:all.widthAnchor],
-        [subline.widthAnchor constraintEqualToAnchor:all.widthAnchor],
-        [tiles.widthAnchor constraintEqualToAnchor:all.widthAnchor],
-        [all.topAnchor constraintEqualToAnchor:container.topAnchor constant:16.0],
-        [all.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:kPDTPlainTextInset],
-        [all.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-kPDTPlainTextInset],
-        [all.bottomAnchor constraintEqualToAnchor:container.bottomAnchor constant:-12.0],
-      ]];
-    return container;
-}
-
-// Report: summary, one section per settings section, then Reddit data; Start over,
-// under Session, clears the session and the address counters.
-@implementation PDTCompatibilityReportViewController {
+@implementation PDTVerdictListViewController {
     NSArray<NSString *> *_sections;
-    NSArray<NSArray<PDTCompatResult *> *> *_rows;
+    NSArray<NSArray<PDTCheckResult *> *> *_rows;
+}
+
+- (NSString *)note {
+    NSString *version = PDTRedditVersion();
+    switch (self.verdict) {
+        case PDTVerdictWorking: return [NSString stringWithFormat:@"Options seen working on Reddit %@.", version];
+        case PDTVerdictBroken: return [NSString stringWithFormat:@"Options that stopped working on Reddit %@.", version];
+        default:
+            return [NSString stringWithFormat:@"Options not seen yet on Reddit %@. The check proves them, or normal use.",
+                                              version];
+    }
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Report";
+    self.title = PDTVerdictName(self.verdict);
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     PDTStyleSettingsTable(self.tableView);
-    [self.tableView registerClass:PDTReportCell.class forCellReuseIdentifier:@"PDTReportCell"];
+    [self.tableView registerClass:PDTResultCell.class forCellReuseIdentifier:@"PDTResultCell"];
     self.tableView.estimatedRowHeight = kPDTRowHeightWithSubtitle;
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Copy"
-                                                                              style:UIBarButtonItemStylePlain
-                                                                             target:self
-                                                                             action:@selector(putReportOnClipboard)];
-    if (self.navigationController.viewControllers.count <= 1)
-        self.navigationItem.leftBarButtonItem =
-                [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
-                                                              target:self
-                                                              action:@selector(dismissReport)];
-}
-
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    [self reloadReport];
-}
-
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    [self sizeSummary];
-}
-
-- (void)reloadReport {
-    NSArray<PDTCompatResult *> *results = PDTCompatResults();
+    // In the order of the settings.
     NSMutableArray<NSString *> *sections = [NSMutableArray array];
-    NSMutableArray<NSMutableArray<PDTCompatResult *> *> *rows = [NSMutableArray array];
-    for (PDTCompatResult *result in results) {
+    NSMutableArray<NSMutableArray<PDTCheckResult *> *> *rows = [NSMutableArray array];
+    for (PDTCheckResult *result in PDTCheckResults()) {
+        if (result.verdict != self.verdict) continue;
         if (![sections.lastObject isEqualToString:result.section]) {
             [sections addObject:result.section];
             [rows addObject:[NSMutableArray array]];
@@ -1779,154 +1843,140 @@ static UIView *PDTReportSummaryView(NSArray<PDTCompatResult *> *results) {
     }
     _sections = sections;
     _rows = rows;
-    self.tableView.tableHeaderView = PDTReportSummaryView(results);
-    [self sizeSummary];
-    [self.tableView reloadData];
-}
-
-// The summary is laid out with constraints; the table needs its height as a frame.
-- (void)sizeSummary {
-    UIView *summary = self.tableView.tableHeaderView;
-    CGFloat width = self.tableView.bounds.size.width;
-    if (!summary || width <= 0) return;
-    CGSize size = [summary systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
-                         withHorizontalFittingPriority:UILayoutPriorityRequired
-                               verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
-    if (fabs(summary.frame.size.width - width) < 0.5 && fabs(summary.frame.size.height - size.height) < 0.5) return;
-    summary.frame = CGRectMake(0, 0, width, ceil(size.height));
-    self.tableView.tableHeaderView = summary;
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return (NSInteger)_sections.count + 1;
+    return (NSInteger)_sections.count;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section < (NSInteger)_sections.count ? (NSInteger)_rows[section].count : 1;
+    return (NSInteger)_rows[section].count;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section >= (NSInteger)_sections.count) {
-        PDTSettingsCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PDTSettingsCell" forIndexPath:indexPath];
-        [cell configureWithTitle:@"Start over"
-                        subtitle:nil
-                           value:nil
-                            icon:PDTRowIcon(@[ @"rpl3/refresh" ])
-                       accessory:PDTAccessoryNone];
-        [cell setTitleColor:PDTDestructiveColor()];
-        return cell;
-    }
-    PDTReportCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PDTReportCell" forIndexPath:indexPath];
+    PDTResultCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PDTResultCell" forIndexPath:indexPath];
     [cell configureWithResult:_rows[indexPath.section][indexPath.row]];
     return cell;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return indexPath.section < (NSInteger)_sections.count ? UITableViewAutomaticDimension : kPDTRowHeight;
+    return UITableViewAutomaticDimension;
 }
 
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
-    return PDTSectionHeaderView(section < (NSInteger)_sections.count ? _sections[section] : @"Session");
+    return PDTSectionHeaderView(_sections[section]);
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
     return kPDTHeaderHeight;
 }
 
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
+    return section == (NSInteger)_sections.count - 1 ? PDTSectionFooterView([self note]) : nil;
+}
+
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
-    return kPDTSectionGap;
-}
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section >= (NSInteger)_sections.count) [self confirmStartOver];
-}
-
-- (void)confirmStartOver {
-    UIAlertController *alert =
-            [UIAlertController alertControllerWithTitle:@"Start over"
-                                                message:@"Clears what this session recorded. Your settings are kept."
-                                         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    __weak PDTCompatibilityReportViewController *weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"Start over"
-                                              style:UIAlertActionStyleDestructive
-                                            handler:^(UIAlertAction *action) {
-                                                PDTCompatReset();
-                                                [[PDTDataPathTracker shared] reset];
-                                                [weakSelf reloadReport];
-                                            }]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
-- (void)putReportOnClipboard {
-    UIPasteboard.generalPasteboard.string = PDTCompatReportText();
-    UIBarButtonItem *button = self.navigationItem.rightBarButtonItem;
-    button.title = @"Copied";
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        button.title = @"Copy";
-    });
-}
-
-- (void)dismissReport {
-    [self dismissViewControllerAnimated:YES completion:nil];
+    if (section != (NSInteger)_sections.count - 1) return kPDTSectionGap;
+    return PDTFooterHeight([self note], tableView.bounds.size.width);
 }
 @end
 
-// Compatibility: record while using Reddit, then read the report.
-@interface PDTCompatibilityViewController : UITableViewController
-@end
+#pragma mark - The page
 
-@implementation PDTCompatibilityViewController
+// The verdicts with a list of their own, Broken only when there are, then the copy
+// of the report; Clear all in a section of its own.
+@implementation PDTCompatibilityViewController {
+    NSArray<PDTCheckResult *> *_results;
+    NSArray<NSNumber *> *_lists;
+    PDTVerdictHead *_head;
+    CGFloat _headWidth;
+    BOOL _copied;
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Compatibility";
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     PDTStyleSettingsTable(self.tableView);
-    if (self.navigationController.viewControllers.count <= 1)
-        self.navigationItem.rightBarButtonItem =
-                [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
-                                                              target:self
-                                                              action:@selector(dismissPage)];
+    if (self.navigationController.viewControllers.firstObject == self)
+        self.navigationItem.rightBarButtonItem = PDTDoneItem(self, @selector(dismissPage));
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    _results = PDTCheckResults();
+    BOOL broken = PDTCheckCount(_results, PDTVerdictBroken) > 0;
+    _lists = broken ? @[ @(PDTVerdictBroken), @(PDTVerdictNotTested), @(PDTVerdictWorking) ]
+                    : @[ @(PDTVerdictNotTested), @(PDTVerdictWorking) ];
+    _head = [[PDTVerdictHead alloc] initWithResults:_results];
+    _head.check.menu = [self checkMenu];
+    _head.check.showsMenuAsPrimaryAction = YES;
+    _headWidth = 0.0;
     [self.tableView reloadData];
+    [self.view setNeedsLayout];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat width = self.tableView.bounds.size.width;
+    if (width == _headWidth || _head == nil) return;
+    _headWidth = width;
+    _head.frame = CGRectMake(0.0, 0.0, width, [_head fitWidth:width]);
+    self.tableView.tableHeaderView = _head;
+}
+
+- (void)dismissPage {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (UIMenu *)checkMenu {
+    UIAction *all = [UIAction actionWithTitle:@"All screens" image:nil identifier:nil
+                                      handler:^(UIAction *action) { PDTTourStart(YES); }];
+    all.subtitle = PDTTourLength(YES);
+    UIAction *left = [UIAction actionWithTitle:@"Remaining screens" image:nil identifier:nil
+                                       handler:^(UIAction *action) { PDTTourStart(NO); }];
+    BOOL some = PDTTourScreens(NO) > 0;
+    left.subtitle = some ? PDTTourLength(NO) : @"Nothing left";
+    if (!some) left.attributes = UIMenuElementAttributesDisabled;
+    return [UIMenu menuWithTitle:@"Check every option" children:@[ all, left ]];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 1;
+    return 2;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return 2;
+    return section == 0 ? (NSInteger)_lists.count + 1 : 1;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     PDTSettingsCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PDTSettingsCell" forIndexPath:indexPath];
-    if (indexPath.row == 0) {
-        [cell configureWithTitle:@"Record activity"
-                        subtitle:nil
-                           value:nil
-                            icon:PDTSymbol(@"stethoscope")
-                       accessory:PDTAccessorySwitch];
-        cell.toggle.on = PDTCompatActive;
-        [cell.toggle addTarget:self action:@selector(toggleRecording:) forControlEvents:UIControlEventValueChanged];
+    if (indexPath.section == 1) {
+        [cell configureWithTitle:@"Clear all" subtitle:nil value:nil icon:PDTSymbol(@"trash") accessory:PDTAccessoryNone];
+        [cell setTitleColor:PDTDestructiveColor()];
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         return cell;
     }
-    // Problems first, then whether recording is on.
-    NSInteger broken = PDTBrokenCount(PDTCompatResults());
-    NSString *status = broken ? [NSString stringWithFormat:@"%ld broken", (long)broken]
-                              : PDTCompatActive ? @"Compatible"
-                                           : @"Not recording";
-    [cell configureWithTitle:@"Report"
+    if (indexPath.row == (NSInteger)_lists.count) {
+        [cell configureWithTitle:@"Copy report"
+                        subtitle:nil
+                           value:_copied ? @"Copied" : nil
+                            icon:PDTSymbol(@"doc.on.doc")
+                       accessory:PDTAccessoryNone];
+        [cell setValueColor:PDTSecondaryColor()];
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        return cell;
+    }
+    PDTVerdict verdict = (PDTVerdict)_lists[indexPath.row].integerValue;
+    NSUInteger count = PDTCheckCount(_results, verdict);
+    [cell configureWithTitle:PDTVerdictName(verdict)
                     subtitle:nil
-                       value:status
-                        icon:PDTSymbol(@"list.bullet.rectangle")
-                   accessory:PDTAccessoryChevron];
-    [cell setValueColor:broken ? UIColor.systemRedColor : PDTCompatActive ? UIColor.systemGreenColor : PDTSecondaryColor()];
+                       value:[NSString stringWithFormat:@"%lu", (unsigned long)count]
+                        icon:PDTVerdictSymbol(verdict)
+                   accessory:count ? PDTAccessoryChevron : PDTAccessoryNone];
+    if (verdict == PDTVerdictBroken) [cell setTitleColor:UIColor.systemRedColor];
+    [cell setValueColor:PDTSecondaryColor()];
+    if (count) cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
 }
 
@@ -1935,46 +1985,70 @@ static UIView *PDTReportSummaryView(NSArray<PDTCompatResult *> *results) {
 }
 
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
-    __weak PDTCompatibilityViewController *weakSelf = self;
-    return PDTSectionHeaderViewWithInfo(@"Session", kPDTSwitchColumnInset, ^{
-        [weakSelf showHelp];
-    });
+    return PDTSectionHeaderView(section == 0 ? @"Options" : @"Data");
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
     return kPDTHeaderHeight;
 }
 
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
+    return section == 1 ? PDTSectionFooterView(PDTHistoryText()) : nil;
+}
+
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
-    return kPDTSectionGap;
+    return section == 1 ? PDTFooterHeight(PDTHistoryText(), tableView.bounds.size.width) : kPDTSectionGap;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.row != 1) return;
-    [self.navigationController
-            pushViewController:[[PDTCompatibilityReportViewController alloc] initWithStyle:UITableViewStyleGrouped]
-                      animated:YES];
+    if (indexPath.section == 1) {
+        [self askToClear];
+        return;
+    }
+    if (indexPath.row == (NSInteger)_lists.count) {
+        [self copyReport];
+        return;
+    }
+    PDTVerdict verdict = (PDTVerdict)_lists[indexPath.row].integerValue;
+    if (PDTCheckCount(_results, verdict) == 0) return;
+    PDTVerdictListViewController *list = [[PDTVerdictListViewController alloc] initWithStyle:UITableViewStyleGrouped];
+    list.verdict = verdict;
+    [self.navigationController pushViewController:list animated:YES];
 }
 
-- (void)toggleRecording:(UISwitch *)sender {
-    PDTCompatSetRecording(sender.on);
-    [self.tableView reloadRowsAtIndexPaths:@[ [NSIndexPath indexPathForRow:1 inSection:0] ]
-                          withRowAnimation:UITableViewRowAnimationNone];
+- (void)copyReport {
+    UIPasteboard.generalPasteboard.string = PDTCheckReport();
+    [self showCopied:YES];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self showCopied:NO];
+    });
 }
 
-- (void)showHelp {
-    PDTPresentHelpSheet(self, @"Session", @[
-        PDTHelp(@"Record activity",
-                @"Watches what every option does while you use Reddit. The stethoscope opens the report anytime.",
-                PDTSymbol(@"stethoscope")),
-        PDTHelp(@"Report", @"Every option and every Reddit data address, marked Broken, Working, Not seen or Off.",
-                PDTSymbol(@"list.bullet.rectangle")),
-      ]);
+- (void)showCopied:(BOOL)copied {
+    _copied = copied;
+    NSIndexPath *row = [NSIndexPath indexPathForRow:(NSInteger)_lists.count inSection:0];
+    [self.tableView reloadRowsAtIndexPaths:@[ row ] withRowAnimation:UITableViewRowAnimationNone];
 }
 
-- (void)dismissPage {
-    [self dismissViewControllerAnimated:YES completion:nil];
+// Some options meet Reddit only as it starts, so counting starts over there.
+- (void)askToClear {
+    UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:@"Clear all"
+                             message:@"Clears everything counted and closes Reddit. Reopen it and every option is "
+                                     @"checked on its own, then this page opens. Your settings are kept."
+                      preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Clear all"
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(UIAlertAction *action) {
+        PDTProofClear();
+        [[PDTDataPathTracker shared] reset];
+        PDTTourSchedule();
+        [NSUserDefaults.standardUserDefaults synchronize];
+        exit(0);
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 @end
 #endif
@@ -2052,10 +2126,22 @@ static NSArray *PDTBuildMainSections(void) {
     NSMutableArray *tools = [NSMutableArray
             arrayWithObject:PDTLinkRow(@"Backup & reset", nil, nil, @[ @"rpl3/backup", @"rpl3/archive" ],
                                        @selector(pdOpenBackup))];
+    NSMutableArray *toolsHelp = [NSMutableArray array];
 #if PRIMEDIT_DEBUG
-    [tools addObject:PDTLinkRow(@"Compatibility", nil, nil, @[ @"rpl3/verified" ], @selector(pdOpenCompatibility))];
+    [tools addObject:PDTToggleRow(@"Record activity", nil, @[ @"rpl3/radar" ], kPrimeDitRecordActivity, NO, NO)];
+    [toolsHelp addObject:@[
+        kPrimeDitRecordActivity, @"Shows the diagnostic button and keeps a detailed log. The check runs without it."
+    ]];
 #endif
     [tools addObject:PDTToggleRow(@"FLEX explorer", nil, @[ @"rpl3/bug" ], kPrimeDitFlexExplorer, NO, NO)];
+    [toolsHelp addObject:@[ kPrimeDitFlexExplorer, @"A developer tool that inspects the screen." ]];
+#if PRIMEDIT_DEBUG
+    [tools addObject:PDTLinkRow(@"Compatibility", nil, PDTCompatStatusText(), @[ @"rpl3/verified" ],
+                                @selector(pdOpenCompatibility))];
+    [toolsHelp addObject:@[
+        @"Compatibility", @"Whether every option still works on this version of Reddit, with a check that finds out."
+    ]];
+#endif
     return @[
         @{
             @"title" : @"Feed",
@@ -2162,7 +2248,7 @@ static NSArray *PDTBuildMainSections(void) {
                   ],
               ],
         },
-        @{@"title" : @"Tools", @"rows" : tools},
+        @{@"title" : @"Tools", @"rows" : tools, @"help" : toolsHelp},
       ];
 }
 
@@ -2212,6 +2298,9 @@ static NSArray *PDTBuildMainSections(void) {
         cell.toggle.tag = indexPath.section * 100 + indexPath.row;
         [cell.toggle addTarget:self action:@selector(pdToggleChanged:) forControlEvents:UIControlEventValueChanged];
     }
+#if PRIMEDIT_DEBUG
+    if (row.action == @selector(pdOpenCompatibility)) [cell setValueColor:PDTCompatStatusColor()];
+#endif
     return cell;
 }
 %new
@@ -2240,7 +2329,8 @@ static NSArray *PDTBuildMainSections(void) {
     NSMutableArray<PDTHelpItem *> *items = [NSMutableArray array];
     for (NSArray *entry in info[@"help"])
         for (PDTRow *row in info[@"rows"])
-            if ([row.key isEqualToString:entry[0]]) [items addObject:PDTHelp(row.title, entry[1], PDTRowIcon(row.icons))];
+            if ([(row.key ?: row.title) isEqualToString:entry[0]])
+                [items addObject:PDTHelp(row.title, entry[1], PDTRowIcon(row.icons))];
     PDTPresentHelpSheet(self, info[@"title"], items);
 }
 %new

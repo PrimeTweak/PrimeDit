@@ -6,11 +6,26 @@
 // Left menu option: hides whole sections of Reddit's community drawer. A section
 // is known by its header title, read from Reddit's own header before layout.
 
-@interface _TtC15CommunityDrawer39CommunityDrawerTableViewDelegateHandler : NSObject <UITableViewDelegate>
+// Reddit 2026.50 moved the drawer to another module, with the same methods.
+@interface PDTDrawerHandler : NSObject <UITableViewDelegate>
 @end
 
-@interface _TtC15CommunityDrawer29CommunityDrawerViewController : UIViewController
+@interface PDTDrawerScreen : UIViewController
 @end
+
+static Class PDTDrawerClass(const char *moved, const char *before) {
+    return objc_getClass(moved) ?: objc_getClass(before);
+}
+
+static Class PDTDrawerHandlerClass(void) {
+    static Class handler;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        handler = PDTDrawerClass("_TtC34CommunityDrawer_Rendering_Internal39CommunityDrawerTableViewDelegateHandler",
+                                 "_TtC15CommunityDrawer39CommunityDrawerTableViewDelegateHandler");
+    });
+    return handler;
+}
 
 static NSSet<NSString *> *gHiddenSections;
 static BOOL gReadingHeader;
@@ -96,9 +111,8 @@ static CGFloat PDTNoHeight(UITableView *tableView) {
 
 static UITableView *PDTDrawerTable(UIView *view, NSInteger depth) {
     if (!view || depth > 6) return nil;
-    if ([view isKindOfClass:UITableView.class] &&
-            [((UITableView *)view).delegate
-                    isKindOfClass:objc_getClass("_TtC15CommunityDrawer39CommunityDrawerTableViewDelegateHandler")])
+    Class handler = PDTDrawerHandlerClass();
+    if (handler && [view isKindOfClass:UITableView.class] && [((UITableView *)view).delegate isKindOfClass:handler])
         return (UITableView *)view;
     for (UIView *subview in view.subviews) {
         UITableView *table = PDTDrawerTable(subview, depth + 1);
@@ -129,6 +143,7 @@ NSString *PDTCompatLeftMenuSeen(void) {
 
 // Compatibility check: the menu's sections as read, and whether each hidden one takes no room.
 static void PDTCompatVerifyLeftMenu(UITableView *tableView) {
+    NSMutableArray<NSString *> *problems = [NSMutableArray array];
     NSMutableArray<NSString *> *parts = [NSMutableArray array];
     NSMutableSet<NSString *> *present = [NSMutableSet set];
     for (NSInteger section = 0; section < tableView.numberOfSections; section++) {
@@ -146,16 +161,15 @@ static void PDTCompatVerifyLeftMenu(UITableView *tableView) {
         [parts addObject:[NSString stringWithFormat:@"%@ (%ld)", title, (long)rows]];
         if (![gHiddenSections containsObject:title]) continue;
         CGFloat height = [tableView rectForSection:section].size.height;
-        if (height > 1.0)
-            PDTCompatRecordAnomaly(PDTCompatLeftMenu,
-                                   [NSString stringWithFormat:@"\"%@\" still takes %.0f pt", title, height]);
-        else
-            PDTCompatRecordAction(PDTCompatLeftMenu, [NSString stringWithFormat:@"Hidden: %@", title]);
+        if (height > 1.0) [problems addObject:[NSString stringWithFormat:@"\"%@\" still takes %.0f pt", title, height]];
+        else PDTCOMPAT_ACTED(PDTCompatLeftMenu, @"Hidden: %@", title);
     }
+    if (problems.count) PDTCOMPAT_FAIL(PDTCompatLeftMenu, @"%@", [problems componentsJoinedByString:@", "]);
+    else PDTCOMPAT_PASS(PDTCompatLeftMenu);
     NSMutableArray<NSString *> *absent = [NSMutableArray array];
     for (NSString *title in gHiddenSections)
         if (![present containsObject:title]) [absent addObject:title];
-    NSString *text = [@"Menu: " stringByAppendingString:parts.count ? [parts componentsJoinedByString:@" \u00b7 "]
+    NSString *text = [@"menu: " stringByAppendingString:parts.count ? [parts componentsJoinedByString:@" \u00b7 "]
                                                                      : @"no section"];
     if (absent.count)
         text = [text stringByAppendingFormat:@" \u00b7 not in the menu now: %@", [absent componentsJoinedByString:@", "]];
@@ -171,17 +185,16 @@ static void PDTCompatVerifyLeftMenuLater(UIViewController *controller) {
     });
 }
 
-#define PDTCOMPAT_VERIFY_LEFT_MENU(controller)                \
-  do {                                                   \
-    if (PDTCompatActive) PDTCompatVerifyLeftMenuLater(controller); \
-  } while (0)
+#define PDTCOMPAT_VERIFY_LEFT_MENU(controller) PDTCompatVerifyLeftMenuLater(controller)
 #else
 #define PDTCOMPAT_VERIFY_LEFT_MENU(controller) \
   do {                                    \
   } while (0)
 #endif
 
-%hook _TtC15CommunityDrawer39CommunityDrawerTableViewDelegateHandler
+%group LeftMenu
+
+%hook PDTDrawerHandler
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
     return PDTSectionHidden(self, tableView, section, YES) ? PDTNoHeight(tableView) : %orig;
@@ -196,6 +209,11 @@ static void PDTCompatVerifyLeftMenuLater(UIViewController *controller) {
         forRowAtIndexPath:(NSIndexPath *)indexPath {
     %orig;
     BOOL hidden = PDTSectionHidden(self, tableView, indexPath.section, NO);
+#if PRIMEDIT_DEBUG
+    // With nothing hidden, a section with a title is what the option would hide.
+    if (!gHiddenSections.count && PDTSectionTitle(self, tableView, indexPath.section, NO))
+        PDTCOMPAT_READY(PDTCompatLeftMenu);
+#endif
     if (!hidden && !objc_getAssociatedObject(cell, &kPDTHiddenCellKey)) return;
     cell.hidden = hidden;
     objc_setAssociatedObject(cell, &kPDTHiddenCellKey, hidden ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -214,7 +232,7 @@ static void PDTCompatVerifyLeftMenuLater(UIViewController *controller) {
 
 %end
 
-%hook _TtC15CommunityDrawer29CommunityDrawerViewController
+%hook PDTDrawerScreen
 
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
@@ -222,9 +240,11 @@ static void PDTCompatVerifyLeftMenuLater(UIViewController *controller) {
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
-    PDTRecordSections(PDTDrawerTable(self.viewIfLoaded, 0));
+    PDTRecordSections(PDTDrawerTable(((UIViewController *)self).viewIfLoaded, 0));
     %orig;
 }
+
+%end
 
 %end
 
@@ -233,5 +253,8 @@ static void PDTCompatVerifyLeftMenuLater(UIViewController *controller) {
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), &kPDTLeftMenuObserver,
                                     PDTLeftMenuPrefsChanged, CFSTR(kPrimeDitPrefsNotification), NULL,
                                     CFNotificationSuspensionBehaviorCoalesce);
-    %init;
+    Class screen = PDTDrawerClass("_TtC34CommunityDrawer_Rendering_Internal29CommunityDrawerViewController",
+                                  "_TtC15CommunityDrawer29CommunityDrawerViewController");
+    Class handler = PDTDrawerHandlerClass();
+    if (handler && screen) %init(LeftMenu, PDTDrawerHandler = handler, PDTDrawerScreen = screen);
 }

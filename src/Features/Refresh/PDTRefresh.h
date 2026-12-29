@@ -10,3 +10,8 @@ BOOL PDTHoldHomeReselect(UITabBarController *tbc, UIViewController *vc);
 
 // Installs the refresh hooks that the current options need.
 void PDTInstallRefreshHooksIfNeeded(void);
+
+#if PRIMEDIT_DEBUG
+// Closes the Home refresh question the check brought up.
+void PDTDismissHomeRefreshPrompt(void);
+#endif

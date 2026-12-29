@@ -1,4 +1,5 @@
 #import "PDTDataPaths.h"
+#import "PDTProofs.h"
 
 #if PRIMEDIT_DEBUG
 
@@ -71,10 +72,14 @@ static const NSUInteger kPDTMaxArrayElements = 6; // array elements descended in
                    json:(id)json
               shape:(PDTDataShape)shape {
     if (operation.length == 0) return;
+    NSString *proof = [@"data " stringByAppendingString:operation];
 
     __block BOOL needsDiscovery = NO;
+    __block BOOL known = NO;
+    __block NSString *found = nil;
     dispatch_sync(_queue, ^{
         NSMutableDictionary *record = _records[operation];
+        known = record != nil;
         if (record) {
             // Stats first, so the address no longer reads "not seen".
             record[kPDTDataPathSeen] = @YES;
@@ -85,17 +90,24 @@ static const NSUInteger kPDTMaxArrayElements = 6; // array elements descended in
             } else {
                 record[kPDTDataPathMisses] = @([record[kPDTDataPathMisses] integerValue] + 1);
                 // A miss without a known new address triggers the search.
-                if (!record[kPDTDataPathDiscovered]) {
-                    needsDiscovery = YES;
-                }
+                found = record[kPDTDataPathDiscovered];
+                needsDiscovery = found == nil;
             }
         }
     });
 
+    // A miss stays a failure on this version of Reddit until the address answers again.
+    if (known && resolved) {
+        PDTProofNote(PDTProofActed, proof);
+        PDTProofUnfail(proof);
+    }
+    if (known && !resolved && found.length) PDTProofFail(proof, @"Reddit moved this data \u00b7 still filtering");
     if (!needsDiscovery) return;
 
     // The search runs outside the queue.
     NSString *discovered = [[self class] discoverPathForShape:shape in:json];
+    PDTProofFail(proof, discovered.length ? @"Reddit moved this data \u00b7 still filtering"
+                                          : @"Reddit moved this data \u00b7 new address not found");
 
     dispatch_sync(_queue, ^{
         NSMutableDictionary *record = _records[operation];

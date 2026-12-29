@@ -44,6 +44,7 @@ static inline BOOL PDTPrefBool(NSString *key, BOOL fallback) {
 #define kPrimeDitProfileAccountSwitcher @"kPrimeDitProfileAccountSwitcher"
 #define kPrimeDitKeepTabBarExpanded @"kPrimeDitKeepTabBarExpanded"
 #define kPrimeDitFlexExplorer @"kPrimeDitFlexExplorer"
+#define kPrimeDitRecordActivity @"kPrimeDitCompatibilityRecording"
 #define kPrimeDitChatTabDisabled @"kPrimeDitChatTabDisabled"
 #define kPrimeDitKeepFeedOnTabReturn @"kPrimeDitKeepFeedOnTabReturn"
 #define kPrimeDitConfirmHomeRefresh @"kPrimeDitConfirmHomeRefresh"

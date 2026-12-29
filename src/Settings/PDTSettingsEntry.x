@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "PDTSettingsViewController.h"
+#import "PDTCompatibility.h"
 
 static const NSInteger kPDTSettingsButtonTag = 1337;
 
@@ -28,6 +29,7 @@ static const NSInteger kPDTSettingsButtonTag = 1337;
     NSMutableArray *items = [self.navigationItem.rightBarButtonItems mutableCopy] ?: [NSMutableArray array];
     [items insertObject:button atIndex:0];
     self.navigationItem.rightBarButtonItems = items;
+    PDTCOMPAT_ACTED(PDTCompatSettingsButton, @"Settings button placed");
 }
 
 %new

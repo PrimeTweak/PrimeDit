@@ -1,16 +1,20 @@
 #import <Comment.h>
 #import "PDTFilterPrefs.h"
 #import "PDTClasses.h"
+#import "PDTCompatibility.h"
 
 // Reddit's comment model: AutoMod comments start collapsed.
 %group AutoModCollapse
 
 %hook Comment
 - (BOOL)shouldAutoCollapse {
-    return globalPrefs.automod &&
-                   [((Comment *)self).authorPk isEqualToString:@"t2_6l4z3"]
-               ? YES
-               : %orig;
+    if (![((Comment *)self).authorPk isEqualToString:@"t2_6l4z3"]) return %orig;
+    if (!globalPrefs.automod) {
+        PDTCOMPAT_READY(PDTCompatAutoMod);
+        return %orig;
+    }
+    PDTCOMPAT_ACTED(PDTCompatAutoMod, @"AutoMod comment collapsed");
+    return YES;
 }
 %end
 

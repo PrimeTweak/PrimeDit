@@ -125,12 +125,20 @@ BOOL PDTTabIsAtRoot(UIViewController *vc) {
 }
 
 static NSArray<UIViewController *> *PDTVisibleTabs(NSArray<UIViewController *> *controllers) {
-    if (!gHideGamesTab || controllers.count == 0) return controllers;
+    if (controllers.count == 0) return controllers;
     NSMutableArray *kept = [NSMutableArray arrayWithCapacity:controllers.count];
     for (UIViewController *vc in controllers)
         if (!PDTIsGamesTab(vc)) [kept addObject:vc];
-    PDTCOMPAT_SENTINEL(PDTCompatGamesTab, kept.count < controllers.count);
-    PDTCOMPAT_ACTION_IF(kept.count < controllers.count, PDTCompatGamesTab, @"Games tab removed");
+    BOOL games = kept.count < controllers.count;
+#if PRIMEDIT_DEBUG
+    PDTCompatRecordTab(PDTCompatGamesTab, games);
+#endif
+    if (!games) return controllers;
+    if (!gHideGamesTab) {
+        PDTCOMPAT_READY(PDTCompatGamesTab);
+        return controllers;
+    }
+    PDTCOMPAT_ACTED(PDTCompatGamesTab, @"Games tab removed");
     return kept.count ? kept : controllers;
 }
 
@@ -324,14 +332,23 @@ static void PDTShowSplitBadges(void) {
 // Called by the network filter with BadgeCountsV2's data.badgeIndicators.
 void PDTApplySplitTabBadges(id indicators) {
     if (![indicators isKindOfClass:NSDictionary.class]) return;
+#if PRIMEDIT_DEBUG
+    // The split tabs read both counts; Reddit names the ones it sends.
+    NSArray *sent = [[(NSDictionary *)indicators allKeys] sortedArrayUsingSelector:@selector(compare:)];
+    BOOL both = indicators[@"notificationInboxTab"] != nil && indicators[@"chatInboxTab"] != nil;
+    PDTCompatRecordFieldNow(PDTCompatChatTab, both,
+                            [NSString stringWithFormat:@"Reddit no longer sends the Inbox and Chat counts; it sends %@",
+                                                       [sent componentsJoinedByString:@", "]]);
+#endif
     NSString *inbox = PDTBadgeText(indicators[@"notificationInboxTab"]);
     NSString *chat = PDTBadgeText(indicators[@"chatInboxTab"]);
     dispatch_async(dispatch_get_main_queue(), ^{
         gSplitInboxBadge = inbox;
         gSplitChatBadge = chat;
         PDTShowSplitBadges();
-        PDTCOMPAT_ACTION_IF(inbox != nil, PDTCompatChatTab, @"Badge %@ shown on the Inbox tab", inbox);
-        PDTCOMPAT_ACTION_IF(chat != nil, PDTCompatChatTab, @"Badge %@ shown on the Chat tab", chat);
+        if (!gChatTabEnabled) return;
+        if (inbox) PDTCOMPAT_ACTED(PDTCompatChatTab, @"Badge %@ shown on the Inbox tab", inbox);
+        if (chat) PDTCOMPAT_ACTED(PDTCompatChatTab, @"Badge %@ shown on the Chat tab", chat);
     });
 }
 
@@ -382,7 +399,7 @@ static NSArray *PDTInstallChatTabs(NSArray *tabs) {
         }
     }
     if (inboxIndex == NSNotFound) {
-        PDTCOMPAT_ANOMALY(PDTCompatChatTab, @"Inbox tab not found among %lu tabs", (unsigned long)tabs.count);
+        PDTCOMPAT_FAIL(PDTCompatChatTab, @"Inbox tab not found among %lu tabs", (unsigned long)tabs.count);
         return tabs;
     }
 
@@ -397,9 +414,25 @@ static NSArray *PDTInstallChatTabs(NSArray *tabs) {
     NSMutableArray *result = [tabs mutableCopy];
     result[inboxIndex] = fakeInbox;
     [result insertObject:fakeChat atIndex:inboxIndex + 1];
-    PDTCOMPAT_ACTION(PDTCompatChatTab, @"Inbox split into Inbox and Chat");
+    PDTCOMPAT_ACTED(PDTCompatChatTab, @"Inbox split into Inbox and Chat");
     return result;
 }
+
+#if PRIMEDIT_DEBUG
+UIViewController *PDTSplitTab(NSInteger tag) {
+    UIViewController *tab = tag == 1 ? gFakeChat : gFakeInbox;
+    return [gMainTabBar.viewControllers containsObject:tab] ? tab : nil;
+}
+
+// With the option off, an Inbox tab is what it would split.
+static void PDTCompatInboxReady(NSArray *tabs) {
+    for (UIViewController *tab in tabs)
+        if (PDTIsInboxTabRoot(tab)) {
+            PDTCOMPAT_READY(PDTCompatChatTab);
+            return;
+        }
+}
+#endif
 
 // Returns the real tab array without the split tabs and detaches the shared Inbox,
 // so it can be shown or split again: rebuild, account switch or option change.
@@ -597,7 +630,7 @@ static UIScrollView *PDTFindInboxList(UIViewController *content) {
     if (!gChatTabEnabled || !needed || scroll.refreshControl.isRefreshing) return;
     if (scroll.contentInset.top <= needed.doubleValue + 0.5) return;
     PDTSetListTop(scroll, needed.doubleValue);
-    PDTCOMPAT_ACTION(PDTCompatChatTab, @"Inbox list: inset set again to %.0f pt", needed.doubleValue);
+    PDTCOMPAT_ACTED(PDTCompatChatTab, @"Inbox list: inset set again to %.0f pt", needed.doubleValue);
 }
 @end
 
@@ -639,7 +672,7 @@ static void PDTSyncListInset(UIViewController *content, BOOL split) {
     if (!objc_getAssociatedObject(scroll, &kPDTListTopKey))
         objc_setAssociatedObject(scroll, &kPDTListTopKey, @(top), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     PDTSetListTop(scroll, needed);
-    PDTCOMPAT_ACTION(PDTCompatChatTab, @"Inbox list: top inset %.0f pt set to %.0f pt", top, needed);
+    PDTCOMPAT_ACTED(PDTCompatChatTab, @"Inbox list: top inset %.0f pt set to %.0f pt", top, needed);
 }
 
 static void PDTSetInboxTitle(UINavigationItem *navigationItem, NSString *title) {
@@ -800,11 +833,12 @@ static void PDTCompatVerifyInboxHeader(UIViewController *content) {
     NSString *band = chat ? nil : PDTCompatListBand(content);
     if (band) [problems addObject:band];
     NSString *tab = chat ? @"Chat" : @"Inbox";
-    if (problems.count)
-        PDTCompatRecordAnomaly(PDTCompatChatTab,
-                               [NSString stringWithFormat:@"%@ tab: %@", tab, [problems componentsJoinedByString:@", "]]);
-    else
-        PDTCompatRecordAction(PDTCompatChatTab, [NSString stringWithFormat:@"%@ tab shown with its own header", tab]);
+    if (problems.count) {
+        PDTCOMPAT_FAIL(PDTCompatChatTab, @"%@ tab: %@", tab, [problems componentsJoinedByString:@", "]);
+    } else {
+        PDTCOMPAT_PASS(PDTCompatChatTab);
+        PDTCOMPAT_ACTED(PDTCompatChatTab, @"%@ tab shown with its own header", tab);
+    }
 }
 
 // Runs once Reddit's own layout of the page has settled.
@@ -816,10 +850,7 @@ static void PDTCompatVerifyInboxHeaderLater(UIViewController *content) {
     });
 }
 
-#define PDTCOMPAT_VERIFY_INBOX_HEADER(content)                \
-  do {                                                   \
-    if (PDTCompatActive) PDTCompatVerifyInboxHeaderLater(content); \
-  } while (0)
+#define PDTCOMPAT_VERIFY_INBOX_HEADER(content) PDTCompatVerifyInboxHeaderLater(content)
 #else
 #define PDTCOMPAT_VERIFY_INBOX_HEADER(content) \
   do {                                    \
@@ -832,13 +863,16 @@ static void PDTCompatVerifyInboxHeaderLater(UIViewController *content) {
 static void PDTTryApplyLaunchTab(UITabBarController *tbc) {
     if (!tbc || !gInitialFeedLoaded || gLaunchTabConsumed) return;
     gLaunchTabConsumed = YES;
-    if (gLaunchTab <= 0 || gLaunchTab > 4) return;
+    if (gLaunchTab <= 0 || gLaunchTab > 4) {
+        PDTCOMPAT_READY(PDTCompatLaunchTab);
+        return;
+    }
 
     if (gLaunchTab == 4) {
         SEL profileSel = NSSelectorFromString(@"switchToProfileTab");
         if ([tbc respondsToSelector:profileSel]) {
             ((void (*)(id, SEL))objc_msgSend)(tbc, profileSel);
-            PDTCOMPAT_ACTION(PDTCompatLaunchTab, @"Opened on You");
+            PDTCOMPAT_ACTED(PDTCompatLaunchTab, @"Opened on You");
             return;
         }
     }
@@ -852,10 +886,10 @@ static void PDTTryApplyLaunchTab(UITabBarController *tbc) {
                    ? gFakeInbox
                    : PDTFirstTab(tbc.viewControllers, PDTIsInboxTab);
     if (!target && gLaunchTab != 1)
-        PDTCOMPAT_ANOMALY(PDTCompatLaunchTab, @"Launch tab %ld not found, Home shown", (long)gLaunchTab);
+        PDTCOMPAT_FAIL(PDTCompatLaunchTab, @"Launch tab %ld not found, Home shown", (long)gLaunchTab);
     if (!target) target = PDTFirstTab(tbc.viewControllers, PDTIsHomeTab);
     if (target && target != tbc.selectedViewController) tbc.selectedViewController = target;
-    if (target) PDTCOMPAT_ACTION(PDTCompatLaunchTab, @"Opened on %@", target.tabBarItem.title ?: @"a tab");
+    if (target) PDTCOMPAT_ACTED(PDTCompatLaunchTab, @"Opened on %@", target.tabBarItem.title ?: @"a tab");
 }
 
 #pragma mark - Tab bar minimizing
@@ -904,8 +938,9 @@ static void PDTTabsPrefsChanged(CFNotificationCenterRef center, void *observer, 
 - (void)setTabBarMinimizeBehavior:(NSInteger)behavior {
     if (!gApplyingMinimize) {
         gRedditMinimizeBehavior = behavior;
+        if (behavior != kPDTMinimizeNever && !gKeepTabBarExpanded) PDTCOMPAT_READY(PDTCompatKeepTabBar);
         if (gKeepTabBarExpanded && behavior != kPDTMinimizeNever) {
-            PDTCOMPAT_ACTION(PDTCompatKeepTabBar, @"Minimize behavior %ld kept at never", (long)behavior);
+            PDTCOMPAT_ACTED(PDTCompatKeepTabBar, @"Minimize behavior %ld kept at never", (long)behavior);
             behavior = kPDTMinimizeNever;
         }
     }
@@ -937,6 +972,9 @@ static void PDTTabsPrefsChanged(CFNotificationCenterRef center, void *observer, 
     gOriginalTabs = [real copy];
     NSArray *visible = PDTVisibleTabs(real);
     if (gChatTabEnabled) visible = PDTInstallChatTabs(visible);
+#if PRIMEDIT_DEBUG
+    else PDTCompatInboxReady(visible);
+#endif
     %orig(visible, animated);
     if (previous && [visible containsObject:previous] && self.selectedViewController != previous)
         self.selectedViewController = previous;
@@ -967,9 +1005,12 @@ static void PDTTabsPrefsChanged(CFNotificationCenterRef center, void *observer, 
 %hook _TtC30MainTabBar_ProfileTabItem_Impl29ProfileTabItemViewModelImplV2
 - (void *)handleLongPress:(id)gesture {
     BOOL longPress = [gesture isKindOfClass:UILongPressGestureRecognizer.class];
-    if (!gAllowProfileHold && longPress) return NULL;
-    PDTCOMPAT_ACTION_IF(longPress && ((UIGestureRecognizer *)gesture).state == UIGestureRecognizerStateBegan,
-                        PDTCompatHoldYou, @"Long press passed to Reddit");
+    BOOL began = longPress && ((UIGestureRecognizer *)gesture).state == UIGestureRecognizerStateBegan;
+    if (!gAllowProfileHold && longPress) {
+        if (began) PDTCOMPAT_ACTED(PDTCompatHoldYou, @"Long press kept from Reddit");
+        return NULL;
+    }
+    if (began) PDTCOMPAT_READY(PDTCompatHoldYou);
     return %orig;
 }
 %end

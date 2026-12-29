@@ -149,7 +149,7 @@ static void PDTSetCollapsed(UIView *view, BOOL collapse, const void *key, BOOL r
             changed = YES;
         }
         if (changed && first && relayoutList) PDTInvalidateEnclosingList(view);
-        PDTCOMPAT_ACTION_IF(first, PDTCompatOptionForCollapseKey(key), @"%s", object_getClassName(view));
+        if (first) PDTCOMPAT_ACTED(PDTCompatOptionForCollapseKey(key), @"%s", object_getClassName(view));
         return;
     }
 
@@ -169,6 +169,7 @@ static void PDTSetCollapsed(UIView *view, BOOL collapse, const void *key, BOOL r
 }
 
 static void PDTApplyNagView(UIView *view) {
+    if (!gHideNags) PDTCOMPAT_READY(PDTCompatNags);
     PDTSetCollapsed(view, gHideNags, &kPDTNagStateKey, YES);
     if (![view respondsToSelector:NSSelectorFromString(@"dismissOverlay")]) return;
     id overlay = nil;
@@ -239,6 +240,7 @@ static void PDTApplyThreadLine(UIView *view) {
     NSMutableDictionary *saved = objc_getAssociatedObject(view, &kPDTThreadLineStateKey);
 
     if (!gThreadLinesEnabled) {
+        PDTCOMPAT_READY(PDTCompatThreadLines);
         if (!saved) return;
         id original = saved[@"color"];
         view.backgroundColor = [original isKindOfClass:UIColor.class] ? original : nil;
@@ -258,7 +260,7 @@ static void PDTApplyThreadLine(UIView *view) {
         saved[@"width"] = @(view.frame.size.width);
         saved[@"color"] = view.backgroundColor ?: (id)NSNull.null;
         objc_setAssociatedObject(view, &kPDTThreadLineStateKey, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        PDTCOMPAT_ACTION(PDTCompatThreadLines, @"Depth %lu", (unsigned long)PDTDividerDepth(view));
+        PDTCOMPAT_ACTED(PDTCompatThreadLines, @"Depth %lu", (unsigned long)PDTDividerDepth(view));
     }
 
     CGFloat target = gThreadThickness > 0.01 ? gThreadThickness : [saved[@"width"] doubleValue];
@@ -343,18 +345,22 @@ static UIViewController *PDTOwningViewController(UIView *view) {
 }
 
 static void PDTHandlePromptView(UIView *view) {
-    if (!gHideNags || objc_getAssociatedObject(view, &kPDTPromptHandledKey)) return;
+    if (objc_getAssociatedObject(view, &kPDTPromptHandledKey)) return;
     UIViewController *owner = PDTOwningViewController(view);
     NSString *name = owner ? NSStringFromClass(owner.class) : @"";
     if (!(PDTIsNotificationPermissionPrompt(owner) ||
                 [name containsString:@"RPLBottomSheetPanModalWrapperViewController"] ||
                 [name containsString:@"Notifications_NotificationsPrompting"]))
         return;
+    if (!gHideNags) {
+        PDTCOMPAT_READY(PDTCompatNags);
+        return;
+    }
     objc_setAssociatedObject(view, &kPDTPromptHandledKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     owner.view.hidden = YES;
     if (owner.presentingViewController) [owner dismissViewControllerAnimated:NO completion:nil];
     view.hidden = YES;
-    PDTCOMPAT_ACTION(PDTCompatNags, @"Notification prompt hidden");
+    PDTCOMPAT_ACTED(PDTCompatNags, @"Notification prompt hidden");
 }
 
 #pragma mark - Refresh after a settings change
@@ -422,7 +428,9 @@ static NSString *PDTCompatCountedText(NSCountedSet<NSString *> *set, NSUInteger 
     return [parts componentsJoinedByString:@", "];
 }
 
-NSDictionary<NSString *, id> *PDTCompatThreadLinesOnScreen(void) {
+// The thread lines on screen, styled or not, and whether Reddit colored them again
+// afterwards; the check reads them once a post's comments show.
+NSString *PDTCompatCheckThreadLines(void) {
     NSCountedSet<NSString *> *lines = [NSCountedSet set];
     NSCountedSet<NSString *> *thin = [NSCountedSet set];
     NSInteger styled = 0, recolored = 0;
@@ -430,20 +438,27 @@ NSDictionary<NSString *, id> *PDTCompatThreadLinesOnScreen(void) {
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *window in ((UIWindowScene *)scene).windows)
-            if (![NSStringFromClass(window.class) isEqualToString:@"PDTCompatButtonWindow"])
+            if (![NSStringFromClass(window.class) hasPrefix:@"PDT"])
                 PDTCompatScanLines(window, 0, lines, thin, &styled, &recolored, &minWidth, &maxWidth);
     }
     NSUInteger total = 0;
     for (NSString *name in lines) total += [lines countForObject:name];
-    NSString *text = @"On screen: no thread line view";
+    if (total && gThreadLinesEnabled && !styled) {
+        PDTCOMPAT_FAIL(PDTCompatThreadLines, @"Lines on screen were never styled");
+    } else if (total && gThreadLinesEnabled && styled && recolored == styled) {
+        PDTCOMPAT_FAIL(PDTCompatThreadLines, @"Reddit colors every line again after it is styled");
+    } else if (total) {
+        PDTCOMPAT_PASS(PDTCompatThreadLines);
+    }
+    NSString *text = @"thread lines: none on screen";
     if (total)
-        text = [NSString stringWithFormat:@"On screen: %@ \u00b7 %ld styled \u00b7 %ld recolored afterwards \u00b7 "
+        text = [NSString stringWithFormat:@"thread lines: %@ \u00b7 %ld styled \u00b7 %ld colored again \u00b7 "
                                           @"width %.1f-%.1f pt",
                                           PDTCompatCountedText(lines, 3), (long)styled, (long)recolored,
                                           minWidth, maxWidth];
     if (thin.count)
         text = [text stringByAppendingFormat:@" \u00b7 other thin views: %@", PDTCompatCountedText(thin, 4)];
-    return @{@"lines" : @(total), @"styled" : @(styled), @"recolored" : @(recolored), @"text" : text};
+    return text;
 }
 #endif
 
@@ -453,10 +468,16 @@ NSDictionary<NSString *, id> *PDTCompatThreadLinesOnScreen(void) {
     if (!NSThread.isMainThread) return;
     NSUInteger flags = PDTClassFlags(object_getClass(self));
     if (flags == kPDTFlagComputed) return;
-    if (flags & kPDTFlagAdSlot) PDTSetCollapsed(self, gHidePromoted, &kPDTAdSlotStateKey, NO);
+    if (flags & kPDTFlagAdSlot) {
+        if (!gHidePromoted) PDTCOMPAT_READY(PDTCompatPromoted);
+        PDTSetCollapsed(self, gHidePromoted, &kPDTAdSlotStateKey, NO);
+    }
     if (flags & kPDTFlagThreadLine) PDTApplyThreadLine(self);
     if (flags & kPDTFlagPromptView) PDTHandlePromptView(self);
-    if (flags & kPDTFlagSummary) PDTSetCollapsed(self, gHideAIBoxes, &kPDTSummaryStateKey, YES);
+    if (flags & kPDTFlagSummary) {
+        if (!gHideAIBoxes) PDTCOMPAT_READY(PDTCompatAIAnswers);
+        PDTSetCollapsed(self, gHideAIBoxes, &kPDTSummaryStateKey, YES);
+    }
     if (flags & kPDTFlagNag) PDTApplyNagView(self);
 }
 %end
@@ -464,23 +485,26 @@ NSDictionary<NSString *, id> *PDTCompatThreadLinesOnScreen(void) {
 %hook UIViewController
 - (void)presentViewController:(UIViewController *)vc animated:(BOOL)animated completion:(void (^)(void))completion {
     if (gHideNags && (PDTIsNotificationPermissionPrompt(vc) || PDTShouldSuppressNagController(vc))) {
-        PDTCOMPAT_ACTION(PDTCompatNags, @"Blocked %s", object_getClassName(vc));
+        PDTCOMPAT_ACTED(PDTCompatNags, @"Blocked %s", object_getClassName(vc));
         if (completion) completion();
         return;
     }
+#if PRIMEDIT_DEBUG
+    if (!gHideNags && (PDTIsNotificationPermissionPrompt(vc) || PDTObjectLooksLikeNag(vc))) PDTCOMPAT_READY(PDTCompatNags);
+#endif
     %orig;
 }
 
 - (void)addChildViewController:(UIViewController *)child {
     if (gHideNags && PDTIsNotificationPermissionPrompt(child)) {
-        PDTCOMPAT_ACTION(PDTCompatNags, @"Blocked %s", object_getClassName(child));
+        PDTCOMPAT_ACTED(PDTCompatNags, @"Blocked %s", object_getClassName(child));
         return;
     }
     %orig;
     if (gHideNags && ![child isKindOfClass:UINavigationController.class] &&
             PDTShouldSuppressNagController(child)) {
         child.view.hidden = YES;
-        PDTCOMPAT_ACTION(PDTCompatNags, @"Hid %s", object_getClassName(child));
+        PDTCOMPAT_ACTED(PDTCompatNags, @"Hid %s", object_getClassName(child));
         if (!gHiddenNagChildViews) gHiddenNagChildViews = [NSHashTable weakObjectsHashTable];
         [gHiddenNagChildViews addObject:child.view];
     }
@@ -490,7 +514,7 @@ NSDictionary<NSString *, id> *PDTCompatThreadLinesOnScreen(void) {
 %hook UIWindow
 - (void)setRootViewController:(UIViewController *)root {
     if (gHideNags && PDTIsNotificationPermissionPrompt(root)) {
-        PDTCOMPAT_ACTION(PDTCompatNags, @"Blocked %s", object_getClassName(root));
+        PDTCOMPAT_ACTED(PDTCompatNags, @"Blocked %s", object_getClassName(root));
         return;
     }
     %orig;
@@ -501,9 +525,10 @@ NSDictionary<NSString *, id> *PDTCompatThreadLinesOnScreen(void) {
 %hook PushNotificationPromptingManagerObjC
 - (void)showUpvotePromptIfNeeded {
     if (gHideNags) {
-        PDTCOMPAT_ACTION(PDTCompatNags, @"Upvote notification prompt skipped");
+        PDTCOMPAT_ACTED(PDTCompatNags, @"Upvote notification prompt skipped");
         return;
     }
+    PDTCOMPAT_READY(PDTCompatNags);
     %orig;
 }
 %end

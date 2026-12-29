@@ -110,9 +110,9 @@ __attribute__((constructor)) static void PDTAutoClearAtLaunch(void) {
         return;
     PDTClearRedditCache();
 #if PRIMEDIT_DEBUG
-    // Recorded once the app runs, when the report's recorder is ready.
+    // Recorded once the app runs, when the proofs can be written.
     dispatch_async(dispatch_get_main_queue(), ^{
-        PDTCOMPAT_ACTION(PDTCompatBackup, @"Cache auto-cleared at launch (%@)", PDTAutoClearName(mode));
+        PDTCOMPAT_ACTED(PDTCompatBackup, @"Cache auto-cleared at launch (%@)", PDTAutoClearName(mode));
     });
 #endif
 }
