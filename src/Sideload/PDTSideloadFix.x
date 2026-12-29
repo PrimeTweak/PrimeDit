@@ -10,6 +10,7 @@
 
 static NSString *const kPDTRedditBundleID = @"com.reddit.Reddit";
 static NSString *const kPDTRedditTeamID = @"2TDUX39LX8";
+static NSString *const kPDTRedditGroup = @"group.com.reddit.Reddit";
 
 static NSString *gSignedBundleID;
 static NSString *gKeychainGroup;
@@ -237,23 +238,24 @@ static void PDTInstallAppAttestFix(void) {
 
 #pragma mark - Setup
 
-// A re-signed app always carries a provisioning profile; an App Store install never does.
+// A re-signed app carries a provisioning profile, or at least can't reach Reddit's own app
+// group; an App Store install, as on a jailbroken device, reaches it and has no profile.
 static BOOL PDTAppIsResigned(void) {
-    return [NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"] != nil;
+    if ([NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"]) return YES;
+    return ![NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:kPDTRedditGroup];
 }
 
 #if PRIMEDIT_DEBUG
 #pragma mark - Probe
 
-// Probe for Reddit 2026.50: the launch crash (who asks for Reddit's app group, what iOS
-// answers, answered by the probe where iOS gives nothing) and the failed sign-in. What it
-// finds shows on screen when Reddit comes forward, and in the copied Compatibility report.
+// Probe for Reddit 2026.50 sign-in: the fixes at launch, keychain refusals, App Attest questions
+// and every sign-in request. Shown on screen when Reddit comes forward, and in the copied report.
 static NSString *const kPDTProbeKey = @"primedit_probe_sideload";
-static NSString *const kPDTRedditGroup = @"group.com.reddit.Reddit";
 static NSMutableOrderedSet<NSString *> *gProbeLines;
+static const void *kPDTProbeSeen = &kPDTProbeSeen;
 
 // A crash report names every thread, so a line also becomes the names of idle threads,
-// 60 characters at a time: the report carries it even if Reddit still closes.
+// 52 characters at a time: the report carries it even if Reddit closes.
 static void PDTProbeThreads(NSString *line, NSUInteger number) {
     NSUInteger part = 0;
     for (NSUInteger start = 0; start < line.length; start += 52, part++) {
@@ -281,75 +283,18 @@ static void PDTProbeNote(NSString *line) {
     }
 }
 
-static NSString *PDTImageName(IMP imp) {
-    Dl_info info;
-    if (!imp || !dladdr((const void *)imp, &info) || !info.dli_fname) return @"?";
-    return @(info.dli_fname).lastPathComponent;
-}
-
-// An entitlement of the signed app, read through Security's task API.
-static NSString *PDTEntitlement(NSString *key) {
-    void *(*create)(CFAllocatorRef) = dlsym(RTLD_DEFAULT, "SecTaskCreateFromSelf");
-    CFTypeRef (*copy)(void *, CFStringRef, CFErrorRef *) = dlsym(RTLD_DEFAULT, "SecTaskCopyValueForEntitlement");
-    if (!create || !copy) return @"unreadable";
-    void *task = create(NULL);
-    if (!task) return @"unreadable";
-    CFTypeRef value = copy(task, (__bridge CFStringRef)key, NULL);
-    CFRelease(task);
-    if (!value) return @"none";
-    id object = CFBridgingRelease(value);
-    return [object isKindOfClass:NSArray.class] ? [(NSArray *)object componentsJoinedByString:@","]
-                                                : [object description];
-}
-
-// The folder Reddit gets when iOS gives none, the same as the sideload fix gives.
-static NSURL *PDTProbeFolder(NSString *group) {
-    NSString *root = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/FakeGroupContainers"];
-    NSURL *container = [NSURL fileURLWithPath:[root stringByAppendingPathComponent:group] isDirectory:YES];
-    [NSFileManager.defaultManager createDirectoryAtURL:[container URLByAppendingPathComponent:@"Library/Caches"
-                                                                                  isDirectory:YES]
-                           withIntermediateDirectories:YES
-                                            attributes:nil
-                                                 error:nil];
-    return container;
-}
-
-// Wraps one class's own answer to the lookup: notes who asked and what came back.
-static void PDTProbeWrap(Class cls) {
-    SEL lookup = @selector(containerURLForSecurityApplicationGroupIdentifier:);
-    Method method = class_getInstanceMethod(cls, lookup);
-    Class parent = class_getSuperclass(cls);
-    IMP original = method ? method_getImplementation(method) : NULL;
-    if (!original || (parent && class_getMethodImplementation(parent, lookup) == original)) return;
-    NSString *name = NSStringFromClass(cls);
-    NSString *owner = PDTImageName(original);
-    IMP wrapper = imp_implementationWithBlock(^NSURL *(id receiver, NSString *group) {
-        NSURL *url = ((NSURL * (*)(id, SEL, NSString *)) original)(receiver, lookup, group);
-        PDTProbeNote([NSString stringWithFormat:@"%s asked for %@ through %@ (%@): %@", object_getClassName(receiver),
-                                                group, name, owner, url ? @"answered" : @"nothing, probe answered"]);
-        return url ?: (group.length ? PDTProbeFolder(group) : nil);
-    });
-    method_setImplementation(method, wrapper);
-    PDTProbeNote([NSString stringWithFormat:@"watching %@, answered by %@", name, owner]);
-}
-
-// What the app is before any fix: signature, profile, groups, and what iOS answers.
-static void PDTProbeLaunch(void) {
-    NSString *bundle = NSBundle.mainBundle.bundlePath;
-    BOOL profile = [NSFileManager.defaultManager
-            fileExistsAtPath:[bundle stringByAppendingPathComponent:@"embedded.mobileprovision"]];
+// What the app is before any fix: signature, profile and Reddit's app group.
+static void PDTProbeLaunch(BOOL resigned) {
+    BOOL profile = [NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"] != nil;
     NSFileManager *manager = NSFileManager.defaultManager;
-    NSURL *url = [manager containerURLForSecurityApplicationGroupIdentifier:kPDTRedditGroup];
+    BOOL group = [manager containerURLForSecurityApplicationGroupIdentifier:kPDTRedditGroup] != nil;
     [gProbeLines removeAllObjects];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:kPDTProbeKey];
-    PDTProbeNote([NSString stringWithFormat:@"iOS %@, Reddit %@, signed as %@, profile %@, resigned %@",
+    PDTProbeNote([NSString stringWithFormat:@"iOS %@, Reddit %@, signed as %@, profile %@, app group %@, resigned %@",
                                             NSProcessInfo.processInfo.operatingSystemVersionString,
                                             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
                                             NSBundle.mainBundle.bundleIdentifier, profile ? @"in bundle" : @"missing",
-                                            PDTAppIsResigned() ? @"yes" : @"no"]);
-    PDTProbeNote([@"app groups allowed: " stringByAppendingString:PDTEntitlement(@"com.apple.security.application-groups")]);
-    PDTProbeNote([NSString stringWithFormat:@"file manager %s, iOS gives %@ for %@", object_getClassName(manager),
-                                            url.path ?: @"nothing", kPDTRedditGroup]);
+                                            group ? @"reachable" : @"unreachable", resigned ? @"yes" : @"no"]);
 }
 
 // Sign-in answers, by status, with the error fields only: no token or password is kept.
@@ -392,24 +337,57 @@ static void PDTProbeAnswer(NSURLRequest *request, NSURLResponse *response, NSDat
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
                             completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))handler {
     if (!handler || !PDTProbeIsSignIn(request.URL)) return %orig;
-    return %orig(request, ^(NSData *data, NSURLResponse *response, NSError *error) {
+    NSURLSessionDataTask *task = %orig(request, ^(NSData *data, NSURLResponse *response, NSError *error) {
         PDTProbeAnswer(request, response, data, error);
         handler(data, response, error);
     });
-}
-
-// Tasks without a handler report through their delegate; their status is read a moment later.
-- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request {
-    NSURLSessionDataTask *task = %orig;
-    if (!PDTProbeIsSignIn(request.URL)) return task;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        PDTProbeAnswer(request, task.response, nil, task.error);
-    });
+    if (task) objc_setAssociatedObject(task, kPDTProbeSeen, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return task;
 }
 %end
 
 %end
+
+// Any other request to Reddit, however it was made: read once it had time to finish, and kept
+// when it is a sign-in request or when it failed.
+static void PDTProbeTask(NSURLSessionTask *task) {
+    NSURLRequest *request = task.originalRequest;
+    BOOL signIn = PDTProbeIsSignIn(request.URL);
+    if (!request.URL || (!signIn && ![request.URL.host hasSuffix:@"reddit.com"])) return;
+    if (objc_getAssociatedObject(task, kPDTProbeSeen)) return;
+    objc_setAssociatedObject(task, kPDTProbeSeen, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        NSString *method = request.HTTPMethod ?: @"GET";
+        if (task.state != NSURLSessionTaskStateCompleted) {
+            if (signIn)
+                PDTProbeNote([NSString stringWithFormat:@"%@ %@%@ -> still running", method, request.URL.host,
+                                                        request.URL.path]);
+            return;
+        }
+        NSInteger status = [task.response isKindOfClass:NSHTTPURLResponse.class]
+                                   ? ((NSHTTPURLResponse *)task.response).statusCode
+                                   : 0;
+        BOOL failed = (task.error && task.error.code != NSURLErrorCancelled) || status >= 400;
+        if (signIn || failed) PDTProbeAnswer(request, task.response, nil, task.error);
+    });
+}
+
+// Every request starts with resume: each task class that runs its own is watched.
+static void PDTProbeWatchRequests(void) {
+    NSURLSessionTask *sample = [NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:@"https://localhost/"]];
+    SEL resume = @selector(resume);
+    for (Class cls = object_getClass(sample); cls && cls != NSObject.class; cls = class_getSuperclass(cls)) {
+        Method method = class_getInstanceMethod(cls, resume);
+        IMP original = method ? method_getImplementation(method) : NULL;
+        Class parent = class_getSuperclass(cls);
+        if (!original || (parent && class_getMethodImplementation(parent, resume) == original)) continue;
+        method_setImplementation(method, imp_implementationWithBlock(^(NSURLSessionTask *task) {
+            PDTProbeTask(task);
+            ((void (*)(id, SEL))original)(task, resume);
+        }));
+    }
+    [sample cancel];
+}
 
 // The findings on screen when Reddit comes forward with new ones, with a button that copies them.
 static void PDTProbeShow(void) {
@@ -439,23 +417,17 @@ static void PDTProbeShow(void) {
     [front presentViewController:alert animated:YES completion:nil];
     shown = text;
 }
-
-// After the fixes: every class that answers the lookup itself is watched.
-static void PDTProbeWatch(void) {
-    for (Class cls = object_getClass(NSFileManager.defaultManager); cls; cls = class_getSuperclass(cls)) {
-        PDTProbeWrap(cls);
-        if (cls == NSFileManager.class) break;
-    }
-    Class reddit = objc_getClass("_TtC20FoundationExtensions21RedditFileManagerImpl");
-    if (reddit) PDTProbeWrap(reddit);
-}
 #endif
 
 // Runs before PrimeDit's other constructors, so every fix is in place first.
 __attribute__((constructor(101))) static void PDTSideloadInit(void) {
+    BOOL resigned = PDTAppIsResigned();
 #if PRIMEDIT_DEBUG
-    PDTProbeLaunch();
+    PDTProbeLaunch(resigned);
     %init(SignInProbe);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        PDTProbeWatchRequests();
+    });
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
                                                     object:nil
                                                      queue:NSOperationQueue.mainQueue
@@ -463,12 +435,9 @@ __attribute__((constructor(101))) static void PDTSideloadInit(void) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(),
                        ^{ PDTProbeShow(); });
     }];
-    if (!PDTAppIsResigned()) {
-        PDTProbeNote(@"sideload fixes off");
-        PDTProbeWatch();
-    }
+    if (!resigned) PDTProbeNote(@"sideload fixes off");
 #endif
-    if (!PDTAppIsResigned()) return;
+    if (!resigned) return;
     gSignedBundleID = NSBundle.mainBundle.bundleIdentifier;
     gRecaptchaMessageClass = objc_getClass("RCAx_GPBMessage");
     %init(SideloadHooks);
@@ -486,6 +455,5 @@ __attribute__((constructor(101))) static void PDTSideloadInit(void) {
     PDTProbeNote([NSString stringWithFormat:@"sideload fixes on, keychain group %@ for %@, reCAPTCHA %@",
                                             gKeychainGroup ?: @"not found", gRedditKeychainGroup ?: @"-",
                                             gRecaptchaMessageClass ? @"found" : @"not found"]);
-    PDTProbeWatch();
 #endif
 }
