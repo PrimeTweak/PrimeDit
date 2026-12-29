@@ -221,30 +221,40 @@ static BOOL PDTAppIsResigned(void) {
 #if PRIMEDIT_DEBUG
 #pragma mark - Probe
 
-// Probe for the launch crash on Reddit 2026.50: what answers Reddit's app group lookup.
-// Its findings become the crash report's reason and a section of the copied report.
+// Probe for the launch crash on Reddit 2026.50: who asks for Reddit's app group and what
+// iOS answers. Where iOS answers nothing, the probe answers instead, so Reddit opens and
+// the copied Compatibility report can show what it found.
 static NSString *const kPDTProbeKey = @"primedit_probe_sideload";
-static NSMutableArray<NSString *> *gProbeLines;
+static NSString *const kPDTRedditGroup = @"group.com.reddit.Reddit";
+static NSMutableOrderedSet<NSString *> *gProbeLines;
 
-// The layout iOS reads from an image's __crash_info section into the crash report.
-typedef struct {
-    uint64_t version, message, signature, backtrace, message2, thread, dialog, abortCause;
-} PDTCrashInfo;
-__attribute__((used, section("__DATA,__crash_info"))) static PDTCrashInfo gCrashInfo = {5, 0, 0, 0, 0, 0, 0, 0};
-
-static NSString *PDTProbeText(void) {
-    return [gProbeLines componentsJoinedByString:@" | "];
+// A crash report names every thread, so a line also becomes the names of idle threads,
+// 60 characters at a time: the report carries it even if Reddit still closes.
+static void PDTProbeThreads(NSString *line, NSUInteger number) {
+    NSUInteger part = 0;
+    for (NSUInteger start = 0; start < line.length; start += 52, part++) {
+        NSString *piece = [line substringWithRange:NSMakeRange(start, MIN(52, line.length - start))];
+        NSString *name = [NSString stringWithFormat:@"PDT%02lu.%lu %@", (unsigned long)number, (unsigned long)part, piece];
+        NSThread *thread = [[NSThread alloc] initWithBlock:^{
+            for (;;) [NSThread sleepForTimeInterval:3600.0];
+        }];
+        thread.name = name;
+        thread.stackSize = 16384;
+        [thread start];
+    }
 }
 
+// Kept on disk at once, in case Reddit closes right after.
 static void PDTProbeNote(NSString *line) {
-    if (!gProbeLines) gProbeLines = [NSMutableArray array];
-    [gProbeLines addObject:line];
-    static char *kept;
-    free(kept);
-    kept = strdup(PDTProbeText().UTF8String);
-    gCrashInfo.message = (uint64_t)(uintptr_t)kept;
-    [NSUserDefaults.standardUserDefaults setObject:PDTProbeText() forKey:kPDTProbeKey];
-    [NSUserDefaults.standardUserDefaults synchronize];
+    @synchronized (kPDTProbeKey) {
+        if (!gProbeLines) gProbeLines = [NSMutableOrderedSet orderedSet];
+        if ([gProbeLines containsObject:line]) return;
+        [gProbeLines addObject:line];
+        [NSUserDefaults.standardUserDefaults setObject:[gProbeLines.array componentsJoinedByString:@"\n"]
+                                                forKey:kPDTProbeKey];
+        [NSUserDefaults.standardUserDefaults synchronize];
+        PDTProbeThreads(line, gProbeLines.count);
+    }
 }
 
 static NSString *PDTImageName(IMP imp) {
@@ -268,52 +278,75 @@ static NSString *PDTEntitlement(NSString *key) {
                                                 : [object description];
 }
 
-// Who answers the lookup on that manager, and what comes back.
-static NSString *PDTGroupLookup(id manager) {
-    Method method = class_getInstanceMethod(object_getClass(manager),
-                                            @selector(containerURLForSecurityApplicationGroupIdentifier:));
-    NSURL *url = [manager containerURLForSecurityApplicationGroupIdentifier:@"group.com.reddit.Reddit"];
-    return [NSString stringWithFormat:@"%s answered by %@ -> %@", object_getClassName(manager),
-                                      PDTImageName(method_getImplementation(method)), url.path ?: @"nil"];
+// The folder Reddit gets when iOS gives none, the same as the sideload fix gives.
+static NSURL *PDTProbeFolder(NSString *group) {
+    NSString *root = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/FakeGroupContainers"];
+    NSURL *container = [NSURL fileURLWithPath:[root stringByAppendingPathComponent:group] isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:[container URLByAppendingPathComponent:@"Library/Caches"
+                                                                                  isDirectory:YES]
+                           withIntermediateDirectories:YES
+                                            attributes:nil
+                                                 error:nil];
+    return container;
 }
 
+// Wraps one class's own answer to the lookup: notes who asked and what came back.
+static void PDTProbeWrap(Class cls) {
+    SEL lookup = @selector(containerURLForSecurityApplicationGroupIdentifier:);
+    Method method = class_getInstanceMethod(cls, lookup);
+    Class parent = class_getSuperclass(cls);
+    IMP original = method ? method_getImplementation(method) : NULL;
+    if (!original || (parent && class_getMethodImplementation(parent, lookup) == original)) return;
+    NSString *name = NSStringFromClass(cls);
+    NSString *owner = PDTImageName(original);
+    IMP wrapper = imp_implementationWithBlock(^NSURL *(id receiver, NSString *group) {
+        NSURL *url = ((NSURL * (*)(id, SEL, NSString *)) original)(receiver, lookup, group);
+        PDTProbeNote([NSString stringWithFormat:@"%s asked for %@ through %@ (%@): %@", object_getClassName(receiver),
+                                                group, name, owner, url ? @"answered" : @"nothing, probe answered"]);
+        return url ?: (group.length ? PDTProbeFolder(group) : nil);
+    });
+    method_setImplementation(method, wrapper);
+    PDTProbeNote([NSString stringWithFormat:@"watching %@, answered by %@", name, owner]);
+}
+
+// What the app is before any fix: signature, profile, groups, and what iOS answers.
 static void PDTProbeLaunch(void) {
     NSString *bundle = NSBundle.mainBundle.bundlePath;
     BOOL profile = [NSFileManager.defaultManager
             fileExistsAtPath:[bundle stringByAppendingPathComponent:@"embedded.mobileprovision"]];
-    PDTProbeNote([NSString stringWithFormat:@"iOS %@, Reddit %@, signed as %@, profile %@, resigned %@, groups %@",
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSURL *url = [manager containerURLForSecurityApplicationGroupIdentifier:kPDTRedditGroup];
+    [gProbeLines removeAllObjects];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kPDTProbeKey];
+    PDTProbeNote([NSString stringWithFormat:@"iOS %@, Reddit %@, signed as %@, profile %@, resigned %@",
                                             NSProcessInfo.processInfo.operatingSystemVersionString,
                                             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
                                             NSBundle.mainBundle.bundleIdentifier, profile ? @"in bundle" : @"missing",
-                                            PDTAppIsResigned() ? @"yes" : @"no",
-                                            PDTEntitlement(@"com.apple.security.application-groups")]);
+                                            PDTAppIsResigned() ? @"yes" : @"no"]);
+    PDTProbeNote([@"app groups allowed: " stringByAppendingString:PDTEntitlement(@"com.apple.security.application-groups")]);
+    PDTProbeNote([NSString stringWithFormat:@"file manager %s, iOS gives %@ for %@", object_getClassName(manager),
+                                            url.path ?: @"nothing", kPDTRedditGroup]);
 }
 
-%group SideloadProbe
-
-%hook PDTRedditFileManager
-- (NSURL *)containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier {
-    NSURL *url = %orig;
-    if (url) return url;
-    Ivar ivar = class_getInstanceVariable(object_getClass(self), "fileManager");
-    id inner = ivar ? object_getIvar(self, ivar) : nil;
-    PDTProbeNote([NSString stringWithFormat:@"Reddit asked %@ (manager at +%td): %@", groupIdentifier,
-                                            ivar ? ivar_getOffset(ivar) : -1,
-                                            inner ? PDTGroupLookup(inner) : @"no manager"]);
-    @throw [NSException exceptionWithName:@"PrimeDitSideloadProbe" reason:PDTProbeText() userInfo:nil];
+// After the fixes: every class that answers the lookup itself is watched.
+static void PDTProbeWatch(void) {
+    for (Class cls = object_getClass(NSFileManager.defaultManager); cls; cls = class_getSuperclass(cls)) {
+        PDTProbeWrap(cls);
+        if (cls == NSFileManager.class) break;
+    }
+    Class reddit = objc_getClass("_TtC20FoundationExtensions21RedditFileManagerImpl");
+    if (reddit) PDTProbeWrap(reddit);
 }
-%end
-
-%end
 #endif
 
 // Runs before PrimeDit's other constructors, so every fix is in place first.
 __attribute__((constructor(101))) static void PDTSideloadInit(void) {
 #if PRIMEDIT_DEBUG
     PDTProbeLaunch();
-    Class redditManager = objc_getClass("_TtC20FoundationExtensions21RedditFileManagerImpl");
-    if (redditManager) %init(SideloadProbe, PDTRedditFileManager = redditManager);
-    if (!PDTAppIsResigned()) PDTProbeNote(@"sideload fixes off");
+    if (!PDTAppIsResigned()) {
+        PDTProbeNote(@"sideload fixes off");
+        PDTProbeWatch();
+    }
 #endif
     if (!PDTAppIsResigned()) return;
     gSignedBundleID = NSBundle.mainBundle.bundleIdentifier;
@@ -330,7 +363,7 @@ __attribute__((constructor(101))) static void PDTSideloadInit(void) {
                    5);
     PDTInstallAppAttestFix();
 #if PRIMEDIT_DEBUG
-    PDTProbeNote([@"sideload fixes on, default manager "
-            stringByAppendingString:PDTGroupLookup(NSFileManager.defaultManager)]);
+    PDTProbeNote(@"sideload fixes on");
+    PDTProbeWatch();
 #endif
 }
