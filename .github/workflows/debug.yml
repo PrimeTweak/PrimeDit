@@ -1,0 +1,225 @@
+name: Debug PrimeDit
+run-name: Debug · ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: "Decrypted Reddit IPA link"
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # macOS carries Xcode's iOS 26 SDK, which fleXD needs; the Makefile links it into Theos.
+  build:
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      THEOS_COMMIT: 8167f59de02fd32cf45b16bfcb1330dfa5c9974c
+      SDKS_COMMIT: 0222fd5413cf4b9af096f37b4621afa2688572f7
+      CYAN_COMMIT: 740d3716dcd98c20c000f12cdb88f1f0b2a533a4
+
+    steps:
+      # The link is masked in the log. The runner decodes %25, %0D and %0A in a mask,
+      # so it is encoded first.
+      - name: Hide sensitive inputs
+        run: |
+          value=$(jq -r '.inputs.ipa_url // "" | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A")' "$GITHUB_EVENT_PATH")
+          if [ -n "$value" ]; then echo "::add-mask::$value"; fi
+
+      - uses: actions/checkout@v6
+
+      # The version in control, which the Makefile shows in the tweak.
+      - name: Read version
+        run: |
+          version=$(awk '/^Version:/ {print $2; exit}' control)
+          version="${version#[vV]}"
+          if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::Version \"$version\" must look like 1, 1.2 or 1.2.3."
+            exit 1
+          fi
+          ios_min=$(awk -F: '/^TARGET/ {print $NF; exit}' Makefile | tr -d '[:space:]')
+          if ! [[ "$ios_min" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::The TARGET line of the Makefile does not end with the iOS minimum."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IOS_MIN=$ios_min" >> "$GITHUB_ENV"
+
+      - name: Download IPA
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+        run: |
+          curl -fL --retry 3 --silent --show-error -o App.ipa "$IPA_URL"
+          if ! entries=$(unzip -Z1 App.ipa 2> /dev/null) \
+             || ! grep -qE '^Payload/[^/]+\.app/Info\.plist$' <<< "$entries"; then
+            echo "::error::The link did not give an IPA."
+            exit 1
+          fi
+
+      # Reddit's version names the files; an app minimum iOS other than the Makefile's is
+      # flagged.
+      - name: Read Reddit version
+        run: |
+          plist=$(grep -m 1 -E '^Payload/[^/]+\.app/Info\.plist$' <<< "$(unzip -Z1 App.ipa)")
+          unzip -p App.ipa "$plist" > app-info.plist
+          app_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' app-info.plist)
+          app_min=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' app-info.plist 2> /dev/null || true)
+          if [ -n "$app_min" ] && [ "$app_min" != "$IOS_MIN" ]; then
+            echo "::warning::Reddit asks for iOS $app_min; the Makefile targets iOS $IOS_MIN."
+          fi
+          echo "APP_VERSION=$app_version" >> "$GITHUB_ENV"
+
+      # Theos and its iOS 16.5 SDK are fixed at known commits and cached. A miss fetches both
+      # and saves them before the Makefile links Xcode's SDK into Theos.
+      - name: Restore Theos
+        id: theos-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/theos
+          key: theos-${{ runner.os }}-${{ env.THEOS_COMMIT }}-sdks-${{ env.SDKS_COMMIT }}
+
+      - name: Install Theos
+        if: ${{ steps.theos-cache.outputs.cache-hit != 'true' }}
+        run: |
+          git init -q "$HOME/theos"
+          git -C "$HOME/theos" fetch -q --depth 1 https://github.com/theos/theos.git "$THEOS_COMMIT"
+          git -C "$HOME/theos" checkout -q FETCH_HEAD
+          git -C "$HOME/theos" submodule update -q --init --recursive --depth 1
+          sdks="$RUNNER_TEMP/theos-sdks"
+          git init -q "$sdks"
+          git -C "$sdks" sparse-checkout set iPhoneOS16.5.sdk
+          git -C "$sdks" fetch -q --depth 1 --filter=blob:none https://github.com/theos/sdks.git "$SDKS_COMMIT"
+          git -C "$sdks" checkout -q FETCH_HEAD
+          mkdir -p "$HOME/theos/sdks"
+          mv "$sdks/iPhoneOS16.5.sdk" "$HOME/theos/sdks/"
+
+      - name: Save Theos
+        if: ${{ steps.theos-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        with:
+          path: ~/theos
+          key: theos-${{ runner.os }}-${{ env.THEOS_COMMIT }}-sdks-${{ env.SDKS_COMMIT }}
+
+      - name: Check Theos
+        run: |
+          if [ ! -f "$HOME/theos/makefiles/common.mk" ]; then
+            echo "::error::Theos is incomplete."
+            exit 1
+          fi
+          if [ ! -f "$HOME/theos/sdks/iPhoneOS16.5.sdk/SDKSettings.plist" ]; then
+            echo "::error::The iOS 16.5 SDK is missing from Theos."
+            exit 1
+          fi
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          ls -1 "$HOME/theos/sdks"
+
+      # Homebrew installs from the runner's own formula list, without updating it first.
+      - name: Install build tools
+        run: |
+          brew install make ldid xz dpkg
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Build dylib
+        run: |
+          make FINALPACKAGE=1 PRIME_DEBUG=1
+          mkdir -p dylib
+          found=$(find .theos -name PrimeDit.dylib -path '*/obj/*' -print -quit)
+          if [ -z "$found" ]; then echo "::error::PrimeDit.dylib not produced"; exit 1; fi
+          cp "$found" dylib/PrimeDit.dylib
+          lipo -info dylib/PrimeDit.dylib
+
+      - name: Install cyan
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cyan"
+          "$RUNNER_TEMP/cyan/bin/pip" install --quiet \
+            "https://github.com/asdfzxcvbn/pyzule-rw/archive/$CYAN_COMMIT.zip"
+          echo "$RUNNER_TEMP/cyan/bin" >> "$GITHUB_PATH"
+
+      # cyan adds PrimeDit and removes the device list (-u), the watch app (-w) and the
+      # extensions (-e). PrimeDit carries its own sideload fixes.
+      - name: Inject
+        run: |
+          mkdir -p out
+          cyan -i App.ipa -o out/PrimeDit.ipa -u -w -e -f dylib/PrimeDit.dylib
+
+      - name: Name files
+        run: |
+          ipa="out/PrimeDit-$VERSION-Reddit-$APP_VERSION-debug.ipa"
+          mv out/PrimeDit.ipa "$ipa"
+          echo "IPA=$ipa" >> "$GITHUB_ENV"
+          ls -l out
+
+      # The archive is whole, Reddit loads the tweak with its sideload fixes, and its own version
+      # is unchanged.
+      - name: Check IPA
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          unzip -tq "$IPA" > /dev/null || fail "The IPA is not a valid archive."
+          entries=$(unzip -Z1 "$IPA")
+          app=$(grep -m 1 -oE '^Payload/[^/]+\.app/' <<< "$entries" || true)
+          [ -n "$app" ] || fail "The IPA has no app."
+          for lib in PrimeDit; do
+            grep -qE "/$lib\.dylib\$" <<< "$entries" || fail "$lib.dylib is missing from the IPA."
+          done
+
+          tmp="$RUNNER_TEMP/check"
+          rm -rf "$tmp"
+          mkdir -p "$tmp"
+          unzip -q "$IPA" "${app}Info.plist" -d "$tmp"
+          read_plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$tmp/${app}Info.plist"; }
+          [ "$(read_plist CFBundleShortVersionString)" = "$APP_VERSION" ] || fail "The Reddit version changed in the IPA."
+          executable=$(read_plist CFBundleExecutable)
+          unzip -q "$IPA" "${app}${executable}" -d "$tmp"
+          libraries=$(otool -L "$tmp/${app}${executable}")
+          for lib in PrimeDit; do
+            grep -q "$lib\.dylib" <<< "$libraries" || fail "Reddit does not load $lib.dylib."
+          done
+          unzip -p "$IPA" "$(grep -m 1 -E '/PrimeDit\.dylib$' <<< "$entries")" > "$tmp/PrimeDit.dylib"
+          grep -aq FakeGroupContainers "$tmp/PrimeDit.dylib" || fail "The sideload fixes are missing from PrimeDit.dylib."
+          echo "$(basename "$IPA") is complete."
+
+      # The test build is a draft on the debug tag, replaced at each build. A draft creates no
+      # tag; it names the default branch, so GitHub never refuses it for a workflow change.
+      - name: Publish debug draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+                        --jq '.[] | select(.tag_name == "debug") | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/debug" > /dev/null 2>&1; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/debug"
+          fi
+          gh release create debug "$IPA" --draft --target "$DEFAULT_BRANCH" \
+            --title "PrimeDit $VERSION · debug" --notes "For Reddit $APP_VERSION · iOS $IOS_MIN or later"
+
+      - name: Diagnose
+        if: failure()
+        run: |
+          set +e
+          echo "::group::Tools"
+          sw_vers
+          xcrun clang --version | head -n 1
+          make --version | head -n 1
+          git -C "$HOME/theos" rev-parse --short HEAD
+          ls "$HOME/theos/sdks"
+          echo "::endgroup::"
+          echo "::group::Build outputs"
+          ls -la dylib out packages
+          find .theos -name '*.dylib' -path '*/obj/*'
+          echo "::endgroup::"
+          df -h "$GITHUB_WORKSPACE" | tail -n 1

@@ -7,6 +7,13 @@
 #import "PDTIcons.h"
 extern NSArray<UIColor *> *PDTPaletteColors(NSInteger index);
 
+// The name, with the version when the Makefile gives it.
+#ifdef PRIMEDIT_VERSION
+#define PDT_NAME_LINE @"PrimeDit " PRIMEDIT_VERSION
+#else
+#define PDT_NAME_LINE @"PrimeDit"
+#endif
+
 // Tells every hook that an option changed.
 static void postPrefsUpdatedNotification(void) {
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
@@ -378,35 +385,45 @@ static void PDTStyleSettingsTable(UITableView *tableView) {
     [tableView registerClass:PDTSettingsCell.class forCellReuseIdentifier:@"PDTSettingsCell"];
 }
 
-// Credit under the last section of the main page, in the system's light gray.
+// The end of the main page, laid out as in the other Prime tweaks: the height of the link and
+// the middle of its line, then the room around the name and the credit.
+static const CGFloat kPDTLinkHeight = 44.0;
+static const CGFloat kPDTLinkCenter = 25.0;
+static const CGFloat kPDTCreditGap = 8.0;
+static const CGFloat kPDTCreditBottom = 24.0;
+static const CGFloat kPDTCreditMargin = 14.0;
+
+// The name and version, then the credit, in the system's light gray.
 static UIView *PDTCreditFooter(void) {
     UILabel *name = [[UILabel alloc] init];
-    name.text = @"PrimeDit";
-    name.font = PDTSettingsFont(15, YES);
+    name.text = PDT_NAME_LINE;
+    name.font = PDTSettingsFont(14, YES);
     UILabel *credit = [[UILabel alloc] init];
-    credit.text = @"Original work by @level3tjg";
-    credit.font = PDTSettingsFont(13, NO);
-    credit.numberOfLines = 0;
+    credit.text = @"Based on RedditFilter \u2014 original work by @level3tjg";
+    credit.font = PDTSettingsFont(12, NO);
+    CGFloat height = kPDTCreditGap + kPDTCreditBottom;
     for (UILabel *label in @[ name, credit ]) {
-        label.textColor = UIColor.systemGray3Color;
+        label.textColor = UIColor.tertiaryLabelColor;
         label.textAlignment = NSTextAlignmentCenter;
+        label.adjustsFontSizeToFitWidth = YES;
+        label.minimumScaleFactor = 0.8;
+        height += ceil(label.font.lineHeight);
     }
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[ name, credit ]];
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = -2;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 100)];
+    UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, height)];
     [footer addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
-        [stack.topAnchor constraintEqualToAnchor:footer.topAnchor constant:21],
-        [stack.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor constant:20],
-        [stack.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor constant:-20],
+        [stack.topAnchor constraintEqualToAnchor:footer.topAnchor constant:kPDTCreditGap],
+        [stack.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor constant:kPDTCreditMargin],
+        [stack.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor constant:-kPDTCreditMargin],
       ]];
     return footer;
 }
 
-// The "How it works" link under the last section, in the footer's gray, laid out
-// as one more row: its icon and title in the row icon and title columns.
+// The "How it works" link under the last section, in the footer's gray, with its icon
+// and title in the row icon and title columns.
 @interface PDTHowItWorksLink : UIControl
 - (instancetype)initWithTarget:(id)target action:(SEL)action;
 @end
@@ -416,14 +433,14 @@ static UIView *PDTCreditFooter(void) {
 - (instancetype)initWithTarget:(id)target action:(SEL)action {
     self = [super initWithFrame:CGRectZero];
     if (!self) return nil;
-    UIColor *gray = UIColor.systemGray3Color;
+    UIColor *gray = UIColor.tertiaryLabelColor;
     UIImageSymbolConfiguration *size =
             [UIImageSymbolConfiguration configurationWithPointSize:15.0 weight:UIImageSymbolWeightRegular];
     UIImageView *icon =
             [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"info.circle" withConfiguration:size]];
     icon.contentMode = UIViewContentModeCenter;
     icon.tintColor = gray;
-    icon.frame = CGRectMake(kPDTIconCenterX - kPDTIconBox / 2.0, (kPDTRowHeight - kPDTIconBox) / 2.0, kPDTIconBox,
+    icon.frame = CGRectMake(kPDTIconCenterX - kPDTIconBox / 2.0, kPDTLinkCenter - kPDTIconBox / 2.0, kPDTIconBox,
                             kPDTIconBox);
     [self addSubview:icon];
 
@@ -432,7 +449,7 @@ static UIView *PDTCreditFooter(void) {
     title.font = PDTSettingsFont(15, NO);
     title.textColor = gray;
     CGSize fit = [title sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
-    title.frame = CGRectMake(kPDTTextInset, round((kPDTRowHeight - fit.height) / 2.0), ceil(fit.width),
+    title.frame = CGRectMake(kPDTTextInset, round(kPDTLinkCenter - fit.height / 2.0), ceil(fit.width),
                              ceil(fit.height));
     [self addSubview:title];
 
@@ -1459,9 +1476,6 @@ static NSString *const kPDTClearCacheMessage =
 }
 @end
 
-#if PRIMEDIT_DEBUG
-#pragma mark - Compatibility pages
-
 // SF Symbols at 18 pt read the same size as Reddit's 20 pt asset icons.
 static const CGFloat kPDTSymbolSize = 18.0;
 
@@ -1470,6 +1484,9 @@ static UIImage *PDTSymbol(NSString *name) {
             [UIImageSymbolConfiguration configurationWithPointSize:kPDTSymbolSize weight:UIImageSymbolWeightMedium];
     return [UIImage systemImageNamed:name withConfiguration:config];
 }
+
+#if PRIMEDIT_DEBUG
+#pragma mark - Compatibility pages
 
 static UIImage *PDTVerdictSymbol(PDTCompatVerdict verdict) {
     switch (verdict) {
@@ -2232,7 +2249,7 @@ static NSArray *PDTBuildMainSections(void) {
 }
 %new
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
-    return section == (NSInteger)[self pdSections].count - 1 ? kPDTRowHeight : kPDTSectionGap;
+    return section == (NSInteger)[self pdSections].count - 1 ? kPDTLinkHeight : kPDTSectionGap;
 }
 %new
 - (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
