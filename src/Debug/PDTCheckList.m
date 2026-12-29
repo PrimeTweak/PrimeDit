@@ -481,6 +481,8 @@ NSString *PDTCheckReport(void) {
         [text appendString:@"\n"];
     }
 
+    NSString *probe = [NSUserDefaults.standardUserDefaults stringForKey:@"primedit_probe_sideload"];
+    if (probe.length > 0) [text appendFormat:@"\n--- sideload probe ---\n%@\n", probe];
     [text appendFormat:@"\n--- last check ---\n%@\n", [PDTProofJournal() componentsJoinedByString:@"\n"]];
     [text appendFormat:@"\n--- answers this launch ---\n%@\n", PDTCompatResponsesText()];
     NSString *units = PDTCompatFeedUnitsText();

@@ -32,7 +32,7 @@ SOFTWARE.
 
 ## fleXD
 
-[fleXD](https://github.com/TimOliver/fleXD) by Tim Oliver. Version 6.1.0, the FLEX explorer.
+[fleXD](https://github.com/TimOliver/fleXD) by Tim Oliver. Version 6.3.1, the FLEX explorer.
 
 ```text
 Copyright (c) Flipboard (2014-2016); FLEX Team (2020-2026).
