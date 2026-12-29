@@ -16,6 +16,19 @@ static NSString *gKeychainGroup;
 static NSString *gRedditKeychainGroup;
 static Class gRecaptchaMessageClass;
 
+#if PRIMEDIT_DEBUG
+#import <UIKit/UIKit.h>
+static void PDTProbeNote(NSString *line);
+// Keychain answers other than found, not found or already there.
+#define PDTPROBE_KEYCHAIN(operation, status)                                                                \
+    if ((status) != errSecSuccess && (status) != errSecItemNotFound && (status) != errSecDuplicateItem) \
+        PDTProbeNote([NSString stringWithFormat:@"keychain %@ refused: %d", operation, (int)(status)])
+#define PDTPROBE_NOTE(line) PDTProbeNote(line)
+#else
+#define PDTPROBE_KEYCHAIN(operation, status)
+#define PDTPROBE_NOTE(line)
+#endif
+
 #pragma mark - Identity and app groups
 
 %group SideloadHooks
@@ -100,6 +113,7 @@ static OSStatus PDTSecItemAdd(CFDictionaryRef attributes, CFTypeRef *result) {
     CFDictionaryRef translated = PDTCopyWithAccessGroup(attributes, gKeychainGroup);
     OSStatus status = orig_SecItemAdd(translated ?: attributes, result);
     if (translated) CFRelease(translated);
+    PDTPROBE_KEYCHAIN(@"add", status);
     PDTRestoreAccessGroup(status, result);
     return status;
 }
@@ -109,6 +123,7 @@ static OSStatus PDTSecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result)
     CFDictionaryRef translated = PDTCopyWithAccessGroup(query, gKeychainGroup);
     OSStatus status = orig_SecItemCopyMatching(translated ?: query, result);
     if (translated) CFRelease(translated);
+    PDTPROBE_KEYCHAIN(@"read", status);
     PDTRestoreAccessGroup(status, result);
     return status;
 }
@@ -118,6 +133,7 @@ static OSStatus PDTSecItemDelete(CFDictionaryRef query) {
     CFDictionaryRef translated = PDTCopyWithAccessGroup(query, gKeychainGroup);
     OSStatus status = orig_SecItemDelete(translated ?: query);
     if (translated) CFRelease(translated);
+    PDTPROBE_KEYCHAIN(@"delete", status);
     return status;
 }
 
@@ -126,6 +142,7 @@ static OSStatus PDTSecItemUpdate(CFDictionaryRef query, CFDictionaryRef changes)
     CFDictionaryRef translated = PDTCopyWithAccessGroup(query, gKeychainGroup);
     OSStatus status = orig_SecItemUpdate(translated ?: query, changes);
     if (translated) CFRelease(translated);
+    PDTPROBE_KEYCHAIN(@"update", status);
     return status;
 }
 
@@ -179,9 +196,13 @@ static void PDTInstallAppAttestFix(void) {
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
     Class appAttest = objc_getClass("DCAppAttestService");
     if (appAttest) {
-        PDTReplaceMethod(appAttest, @selector(isSupported), ^BOOL(id _self) { return NO; });
+        PDTReplaceMethod(appAttest, @selector(isSupported), ^BOOL(id _self) {
+            PDTPROBE_NOTE(@"Reddit asked whether App Attest is supported: no");
+            return NO;
+        });
         PDTReplaceMethod(appAttest, @selector(generateKeyWithCompletionHandler:),
                          ^(id _self, void (^handler)(NSString *, NSError *)) {
+            PDTPROBE_NOTE(@"Reddit asked App Attest for a key: refused");
             dispatch_async(queue, ^{
                 handler(nil, PDTUnsupportedError(@"App Attest not supported"));
             });
@@ -201,7 +222,10 @@ static void PDTInstallAppAttestFix(void) {
     }
     Class device = objc_getClass("DCDevice");
     if (device) {
-        PDTReplaceMethod(device, @selector(isSupported), ^BOOL(id _self) { return NO; });
+        PDTReplaceMethod(device, @selector(isSupported), ^BOOL(id _self) {
+            PDTPROBE_NOTE(@"Reddit asked whether DeviceCheck is supported: no");
+            return NO;
+        });
         PDTReplaceMethod(device, @selector(generateTokenWithCompletionHandler:),
                          ^(id _self, void (^handler)(NSData *, NSError *)) {
             dispatch_async(queue, ^{
@@ -221,9 +245,9 @@ static BOOL PDTAppIsResigned(void) {
 #if PRIMEDIT_DEBUG
 #pragma mark - Probe
 
-// Probe for the launch crash on Reddit 2026.50: who asks for Reddit's app group and what
-// iOS answers. Where iOS answers nothing, the probe answers instead, so Reddit opens and
-// the copied Compatibility report can show what it found.
+// Probe for Reddit 2026.50: the launch crash (who asks for Reddit's app group, what iOS
+// answers, answered by the probe where iOS gives nothing) and the failed sign-in. What it
+// finds shows on screen when Reddit comes forward, and in the copied Compatibility report.
 static NSString *const kPDTProbeKey = @"primedit_probe_sideload";
 static NSString *const kPDTRedditGroup = @"group.com.reddit.Reddit";
 static NSMutableOrderedSet<NSString *> *gProbeLines;
@@ -328,6 +352,94 @@ static void PDTProbeLaunch(void) {
                                             url.path ?: @"nothing", kPDTRedditGroup]);
 }
 
+// Sign-in answers, by status, with the error fields only: no token or password is kept.
+static BOOL PDTProbeIsSignIn(NSURL *url) {
+    NSString *where = [NSString stringWithFormat:@"%@%@", url.host ?: @"", url.path ?: @""].lowercaseString;
+    for (NSString *word in @[ @"accounts.", @"login", @"auth", @"attest", @"token", @"recaptcha", @"challenge",
+                              @"verify" ])
+        if ([where containsString:word]) return YES;
+    return NO;
+}
+
+static NSString *PDTProbeErrorFields(NSData *data) {
+    id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if (![json isKindOfClass:NSDictionary.class]) return data.length ? @"not JSON" : @"empty";
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSString *key in [(NSDictionary *)json allKeys]) {
+        NSString *lower = key.lowercaseString;
+        BOOL error = [lower containsString:@"error"] || [lower containsString:@"message"] ||
+                     [lower containsString:@"reason"] || [lower containsString:@"code"] ||
+                     [lower containsString:@"explanation"];
+        NSString *value = error ? [[json[key] description] substringToIndex:MIN(160, [[json[key] description] length])]
+                                : @"\u2026";
+        [parts addObject:[NSString stringWithFormat:@"%@=%@", key, value]];
+    }
+    return [[parts componentsJoinedByString:@", "] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+}
+
+static void PDTProbeAnswer(NSURLRequest *request, NSURLResponse *response, NSData *data, NSError *error) {
+    NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+    NSString *what = error ? [NSString stringWithFormat:@"error %@ %ld", error.domain, (long)error.code]
+                           : [NSString stringWithFormat:@"%ld", (long)status];
+    NSString *fields = status >= 400 || error ? [@" " stringByAppendingString:PDTProbeErrorFields(data)] : @"";
+    PDTProbeNote([NSString stringWithFormat:@"%@ %@%@ -> %@%@", request.HTTPMethod ?: @"GET", request.URL.host,
+                                            request.URL.path, what, fields]);
+}
+
+%group SignInProbe
+
+%hook NSURLSession
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
+                            completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))handler {
+    if (!handler || !PDTProbeIsSignIn(request.URL)) return %orig;
+    return %orig(request, ^(NSData *data, NSURLResponse *response, NSError *error) {
+        PDTProbeAnswer(request, response, data, error);
+        handler(data, response, error);
+    });
+}
+
+// Tasks without a handler report through their delegate; their status is read a moment later.
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request {
+    NSURLSessionDataTask *task = %orig;
+    if (!PDTProbeIsSignIn(request.URL)) return task;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        PDTProbeAnswer(request, task.response, nil, task.error);
+    });
+    return task;
+}
+%end
+
+%end
+
+// The findings on screen when Reddit comes forward with new ones, with a button that copies them.
+static void PDTProbeShow(void) {
+    static NSString *shown;
+    NSString *text = nil;
+    @synchronized (kPDTProbeKey) {
+        text = [gProbeLines.array componentsJoinedByString:@"\n"];
+    }
+    if ([text isEqualToString:shown]) return;
+    UIViewController *front = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows)
+            if (window.isKeyWindow) front = window.rootViewController;
+    }
+    while (front.presentedViewController) front = front.presentedViewController;
+    if (!front || [front isKindOfClass:UIAlertController.class] || !text.length) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PrimeDit probe"
+                                                                   message:text
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Copy"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        UIPasteboard.generalPasteboard.string = text;
+    }]];
+    [front presentViewController:alert animated:YES completion:nil];
+    shown = text;
+}
+
 // After the fixes: every class that answers the lookup itself is watched.
 static void PDTProbeWatch(void) {
     for (Class cls = object_getClass(NSFileManager.defaultManager); cls; cls = class_getSuperclass(cls)) {
@@ -343,6 +455,14 @@ static void PDTProbeWatch(void) {
 __attribute__((constructor(101))) static void PDTSideloadInit(void) {
 #if PRIMEDIT_DEBUG
     PDTProbeLaunch();
+    %init(SignInProbe);
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                    object:nil
+                                                     queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(NSNotification *note) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+                       ^{ PDTProbeShow(); });
+    }];
     if (!PDTAppIsResigned()) {
         PDTProbeNote(@"sideload fixes off");
         PDTProbeWatch();
@@ -363,7 +483,9 @@ __attribute__((constructor(101))) static void PDTSideloadInit(void) {
                    5);
     PDTInstallAppAttestFix();
 #if PRIMEDIT_DEBUG
-    PDTProbeNote(@"sideload fixes on");
+    PDTProbeNote([NSString stringWithFormat:@"sideload fixes on, keychain group %@ for %@, reCAPTCHA %@",
+                                            gKeychainGroup ?: @"not found", gRedditKeychainGroup ?: @"-",
+                                            gRecaptchaMessageClass ? @"found" : @"not found"]);
     PDTProbeWatch();
 #endif
 }
