@@ -68,7 +68,7 @@ PrimeDit adds the switches Reddit never had, inside Reddit’s own settings. On,
 ### Interface
 
 <table>
-<tbody><tr><td nowrap><img src="images/icons/pop-ups-and-nudges.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Pop-ups &amp; nudges</b><br>Tooltips, Reddit Pro and Premium offers, nudges to post or share, and prompts about notifications or incognito.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/pop-ups-and-nudges.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Pop-ups &amp; nudges</b><br>Tooltips, Reddit Pro and Premium offers, nudges to post, share or join, and prompts about notifications or incognito.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/left-menu.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Left menu</b><br>Choose which sections of the left menu stay.</td></tr></tbody>
 </table>
 

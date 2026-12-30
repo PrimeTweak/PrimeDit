@@ -74,8 +74,8 @@ NSArray<NSString *> *PDTCompatPaths(PDTCompatOption option) {
         case PDTCompatSubreddits:
         case PDTCompatMutedUsers: return @[ @"feed", @"post page" ];
         case PDTCompatNags:
-            return @[ @"notification prompts", @"upvote prompt", @"tooltips", @"nudges", @"share nudges",
-                      @"Answers offer", @"incognito tip" ];
+            return @[ @"notification prompts", @"upvote prompt", @"join offer", @"tooltips", @"nudges",
+                      @"share nudges", @"Answers offer", @"incognito tip" ];
         case PDTCompatChatTab: return @[ @"tab bar", @"tab counts", @"Inbox screen" ];
         case PDTCompatKeepHomeFeed: return @[ @"Home screen", @"feeds", @"app return" ];
         case PDTCompatHomeTabs: return @[ @"one feed", @"first page", @"next pages" ];

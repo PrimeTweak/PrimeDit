@@ -147,6 +147,7 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
                       PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No pop-up came up"),
                       @[ @[ prompts, @"showUpvotePromptIfNeeded", @"m" ],
                          @[ asks, @"", @"k" ],
+                         @[ @"_TtC11AppSettings11AppSettings", @"triggeredInviteRejectCount", @"m" ],
                          @[ @"_TtC14RedditTooltips11TooltipView", @"", @"k" ],
                          @[ @"_TtC19Premium_UI_Internal41AnswersPremiumPurchasePopupViewController", @"", @"k" ],
                          @[ @"_TtC30AnonymousBrowsing_IncognitoNUX24IncognitoNUXTutorialView", @"", @"k" ] ]),

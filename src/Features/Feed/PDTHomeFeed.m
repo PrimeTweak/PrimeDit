@@ -6,7 +6,7 @@
 
 // Reddit 2026.50 asks for Home and for Following with the same variables and gets the same cards.
 // For each page of Home, a page of Following is asked for as well, and its posts are shuffled
-// with Home's own, up to one for one.
+// with Home's own, up to one for one, and posts of the same community are kept apart.
 
 static NSString *const kPDTHomeName = @"HomeFeedSdui";
 static NSString *const kPDTHomeAheadName = @"HomeFeedSduiBg"; // fetched while Reddit is in the background
@@ -203,9 +203,29 @@ static BOOL PDTIsPostCard(NSDictionary *card) {
     return [@[ @"CellGroup", @"PostPreviewComponent" ] containsObject:type ?: @""] && !PDTIsAdCard(card);
 }
 
+// The community of a card's post, from the post's address.
+static NSString *PDTCommunity(NSDictionary *card) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:card options:NSJSONWritingWithoutEscapingSlashes error:nil];
+    NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    if (!text) return nil;
+    NSMutableArray<NSString *> *looks = [NSMutableArray arrayWithObjects:@"r/[A-Za-z0-9_]+(?=/comments/)",
+                                                                         @"(?<=\")r/[A-Za-z0-9_]+",
+                                                                         @"u/[A-Za-z0-9_-]+", nil];
+    // A card can hold the address of another post, the one it shares: its own comes first.
+    NSString *name = PDTCardName(card);
+    if (PDTNamesPost(name))
+        [looks insertObject:[NSString stringWithFormat:@"r/[A-Za-z0-9_]+(?=/comments/%@/)", [name substringFromIndex:3]]
+                    atIndex:0];
+    for (NSString *look in looks) {
+        NSRange found = [text rangeOfString:look options:NSRegularExpressionSearch];
+        if (found.location != NSNotFound) return [text substringWithRange:found];
+    }
+    return nil;
+}
+
 // Two lists in one with no pattern: each place goes to one of them at random, by how many it has
 // left. Both keep their own order, so what Reddit ranks first stays near the top.
-static NSArray *PDTShuffled(NSArray *one, NSArray *other) {
+static NSMutableArray *PDTShuffled(NSArray *one, NSArray *other) {
     NSMutableArray *all = [NSMutableArray arrayWithCapacity:one.count + other.count];
     NSUInteger first = 0, second = 0;
     while (first < one.count || second < other.count) {
@@ -214,6 +234,46 @@ static NSArray *PDTShuffled(NSArray *one, NSArray *other) {
         [all addObject:arc4random_uniform(both) < left ? one[first++] : other[second++]];
     }
     return all;
+}
+
+// Leaves no two posts in a row from one community, the way Reddit orders its own Home, and returns
+// the last community. Ads do not count, since they can be hidden.
+static NSString *PDTSpaceOut(NSMutableArray *cards, NSString *last) {
+    NSMutableArray<NSString *> *communities = [NSMutableArray arrayWithCapacity:cards.count];
+    NSCountedSet<NSString *> *left = [NSCountedSet set];
+    NSUInteger posts = 0;
+    for (NSDictionary *card in cards) {
+        NSString *community = (PDTIsAdCard(card) ? nil : PDTCommunity(card)) ?: @"";
+        [communities addObject:community];
+        if (!community.length) continue;
+        [left addObject:community];
+        posts++;
+    }
+    for (NSUInteger place = 0; place < cards.count; place++) {
+        if (!communities[place].length) continue;
+        // The community with more than half of the posts left goes first, or its last ones would meet.
+        NSString *most = nil;
+        for (NSString *community in left)
+            if ([left countForObject:community] * 2 > posts) most = community;
+        if ([most isEqualToString:last]) most = nil;
+        NSIndexSet *rest = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(place, cards.count - place)];
+        NSUInteger next = [communities indexOfObjectAtIndexes:rest
+                                                      options:0
+                                                  passingTest:^BOOL(NSString *community, NSUInteger index, BOOL *stop) {
+            if (!community.length) return NO;
+            return most ? [community isEqualToString:most] : ![community isEqualToString:last];
+        }];
+        if (next != NSNotFound && next != place)
+            for (NSMutableArray *list in @[ cards, communities ]) {
+                id moved = list[next];
+                [list removeObjectAtIndex:next];
+                [list insertObject:moved atIndex:place];
+            }
+        last = communities[place];
+        [left removeObject:last];
+        posts--;
+    }
+    return last;
 }
 
 #pragma mark - The posts of Following
@@ -227,6 +287,7 @@ static NSArray *PDTShuffled(NSArray *one, NSArray *other) {
     NSMutableOrderedSet<NSString *> *_placed;
     NSMutableOrderedSet<NSString *> *_home;
     NSString *_after;
+    NSString *_lastCommunity;
     dispatch_group_t _coming;
     BOOL _asking;
     BOOL _ended;
@@ -334,7 +395,10 @@ static NSArray *PDTShuffled(NSArray *one, NSArray *other) {
         PDTCOMPAT_PASS(PDTCompatHomeTabs);
         PDTCOMPAT_ACTED_ON(PDTCompatHomeTabs, place, @"%lu posts of Following", (unsigned long)brought.count);
     }
-    NSArray *mixed = PDTShuffled(brought, own);
+    NSMutableArray *mixed = PDTShuffled(brought, own);
+    @synchronized (self) {
+        _lastCommunity = PDTSpaceOut(mixed, _lastCommunity);
+    }
 #if PRIMEDIT_DEBUG
     [self note:mixed brought:brought repeated:cards.count - own.count place:place];
 #endif
@@ -364,31 +428,27 @@ static NSArray *PDTShuffled(NSArray *one, NSArray *other) {
 static NSMutableArray<NSString *> *gPages;
 static const NSUInteger kPDTMostLines = 120;
 
-// The community of a card, from the address of its post.
-static NSString *PDTCommunity(NSDictionary *card) {
-    NSData *data = [NSJSONSerialization dataWithJSONObject:card options:NSJSONWritingWithoutEscapingSlashes error:nil];
-    NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
-    for (NSString *look in @[ @"r/[A-Za-z0-9_]+(?=/comments/)", @"(?<=\")r/[A-Za-z0-9_]+", @"u/[A-Za-z0-9_-]+" ]) {
-        NSRange found = [text ?: @"" rangeOfString:look options:NSRegularExpressionSearch];
-        if (found.location != NSNotFound) return [text substringWithRange:found];
-    }
-    return @"no community named";
-}
-
 // The page as it goes on screen, each card with the feed it comes from.
 - (void)note:(NSArray *)mixed brought:(NSArray *)brought repeated:(NSUInteger)repeated place:(NSString *)place {
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
-    [lines addObject:[NSString stringWithFormat:@"%@: %lu from For You, %lu from Following, %lu already brought "
-                                                @"\u00b7 %lu waiting%@",
-                                                place, (unsigned long)(mixed.count - brought.count),
-                                                (unsigned long)brought.count, (unsigned long)repeated,
-                                                (unsigned long)_waiting.count,
-                                                _ended ? @", no more pages" : _asking ? @", still asking" : @""]];
+    __block NSString *last = nil;
+    __block NSUInteger repeats = 0;
     [mixed enumerateObjectsUsingBlock:^(NSDictionary *card, NSUInteger index, BOOL *stop) {
         NSString *feed = [brought indexOfObjectIdenticalTo:card] != NSNotFound ? @"Following" : @"For You";
+        NSString *community = PDTIsAdCard(card) ? nil : PDTCommunity(card);
+        if (community && [community isEqualToString:last]) repeats++;
+        if (community) last = community;
         [lines addObject:[NSString stringWithFormat:@"  %lu. %@ \u00b7 %@", (unsigned long)index + 1, feed,
-                                                    PDTIsAdCard(card) ? @"an ad" : PDTCommunity(card)]];
+                                                    PDTIsAdCard(card) ? @"an ad" : community ?: @"no community named"]];
     }];
+    [lines insertObject:[NSString stringWithFormat:@"%@: %lu from For You, %lu from Following, %lu already brought "
+                                                   @"\u00b7 %lu waiting%@ \u00b7 same community twice in a row: %lu",
+                                                   place, (unsigned long)(mixed.count - brought.count),
+                                                   (unsigned long)brought.count, (unsigned long)repeated,
+                                                   (unsigned long)_waiting.count,
+                                                   _ended ? @", no more pages" : _asking ? @", still asking" : @"",
+                                                   (unsigned long)repeats]
+                atIndex:0];
     static dispatch_once_t once;
     dispatch_once(&once, ^{ gPages = [NSMutableArray array]; });
     @synchronized (gPages) {

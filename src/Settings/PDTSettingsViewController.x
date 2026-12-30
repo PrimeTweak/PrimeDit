@@ -2126,8 +2126,8 @@ static NSString *const kPDTHomeTabsHelp = @"For You and Following. Off, both com
 static NSString *const kPDTSuggestionCardsHelp = @"Cards between posts: related posts, trending topics, AMAs, "
                                                  @"chat channels, news and prompts to post or comment.";
 static NSString *const kPDTNagsHelp =
-        @"Tooltips, Reddit Pro and Premium offers, nudges to post or share, and prompts about notifications or "
-        @"incognito.";
+        @"Tooltips, Reddit Pro and Premium offers, nudges to post, share or join, and prompts about notifications "
+        @"or incognito.";
 
 // Titles: a noun where the switch shows something, a verb where it makes something
 // happen. Help names a row by its key and adds one sentence for the info sheet.

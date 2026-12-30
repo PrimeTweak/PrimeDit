@@ -607,6 +607,25 @@ static void PDTReplacePromptMethod(void) {
 %end
 %end
 
+// After an upvote Reddit can offer to join the community of the post, until that was turned down
+// three times. It only reads how often that was when an offer is next.
+static const NSInteger kPDTEnoughRefusals = 3;
+
+%group JoinOffer
+%hook AppSettings
+- (NSInteger)triggeredInviteRejectCount {
+    NSInteger refusals = %orig;
+    if (refusals >= kPDTEnoughRefusals) return refusals;
+    if (!gHideNags) {
+        PDTCOMPAT_READY_ON(PDTCompatNags, @"join offer");
+        return refusals;
+    }
+    PDTCOMPAT_ACTED_ON(PDTCompatNags, @"join offer", @"Offer to join a community skipped");
+    return kPDTEnoughRefusals;
+}
+%end
+%end
+
 %ctor {
     PDTLoadInterfacePrefs();
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), &kPDTInterfaceObserver,
@@ -616,6 +635,7 @@ static void PDTReplacePromptMethod(void) {
     %init(PromptBridge,
                 PushNotificationPromptingManagerObjC = objc_getClass(
                         "_TtC47Notifications_NotificationsPrompting_ObjCBridge36PushNotificationPromptingManagerObjC"));
+    %init(JoinOffer, AppSettings = objc_getClass("_TtC11AppSettings11AppSettings"));
     // Once Reddit is up, since the table takes a moment to find and no prompt comes that early.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
                    ^{ PDTReplacePromptMethod(); });
