@@ -14,6 +14,8 @@ static void loadPreferences() {
     globalPrefs.recommendationCarousels = [defaults boolForKey:kPrimeDitRecommendationCarousels];
     globalPrefs.extraFeedCards = [defaults boolForKey:kPrimeDitExtraFeedCards];
     globalPrefs.aiBoxes = [defaults boolForKey:kPrimeDitAIBoxes];
+    globalPrefs.shopping = [defaults boolForKey:kPrimeDitShopping];
+    globalPrefs.gameCards = [defaults boolForKey:kPrimeDitGameCards];
     globalPrefs.spoilers = [defaults boolForKey:kPrimeDitSpoilers];
     globalPrefs.hideVisitedPosts = [defaults boolForKey:kPrimeDitHideVisitedPosts];
     globalPrefs.removedComments = [defaults boolForKey:kPrimeDitRemovedComments];

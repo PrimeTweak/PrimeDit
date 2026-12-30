@@ -18,7 +18,7 @@ typedef NS_ENUM(NSInteger, PDTCompatOption) {
     PDTCompatSubreddits,
     PDTCompatMutedUsers,
     PDTCompatAwards,
-    PDTCompatVoteCounts,
+    PDTCompatCounts,
     PDTCompatAutoMod,
     PDTCompatRemovedComments,
     PDTCompatChatTab,
@@ -34,6 +34,8 @@ typedef NS_ENUM(NSInteger, PDTCompatOption) {
     PDTCompatLeftMenu,
     PDTCompatBackup,
     PDTCompatSettingsButton,
+    PDTCompatShopping,
+    PDTCompatGameCards,
     PDTCompatOptionCount,
 };
 

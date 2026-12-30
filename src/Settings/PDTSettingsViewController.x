@@ -1168,7 +1168,8 @@ static NSArray<NSString *> *PDTConfigKeys(void) {
     return @[
         kPrimeDitPromoted, kPrimeDitRecommended, kPrimeDitNSFW, kPrimeDitAwards,
         kPrimeDitScores, kPrimeDitAutoCollapseAutoMod, kPrimeDitRecommendationCarousels,
-        kPrimeDitExtraFeedCards, kPrimeDitAIBoxes, kPrimeDitSpoilers, kPrimeDitHideVisitedPosts,
+        kPrimeDitExtraFeedCards, kPrimeDitAIBoxes, kPrimeDitShopping, kPrimeDitGameCards,
+        kPrimeDitSpoilers, kPrimeDitHideVisitedPosts,
         kPrimeDitRemovedComments, kPrimeDitKeywordsEnabled, kPrimeDitKeywords,
         kPrimeDitSubredditsEnabled, kPrimeDitSubreddits, kPrimeDitMutedUsersEnabled,
         kPrimeDitMutedUsers, kPrimeDitHideNags, kPrimeDitThreadLinesEnabled,
@@ -2120,6 +2121,11 @@ static char kPDTSectionsKey;
 - (void)pdChooseLaunchTab;
 @end
 
+static NSString *const kPDTSuggestionCardsHelp = @"Cards between posts: related posts, trending topics, AMAs, "
+                                                 @"chat channels, news and prompts to post or comment.";
+static NSString *const kPDTNagsHelp =
+        @"Tooltips, Reddit Pro and Premium offers, nudges to post, and prompts about notifications or incognito.";
+
 // Titles: a noun where the switch shows something, a verb where it makes something
 // happen. Help names a row by its key and adds one sentence for the info sheet.
 static NSArray *PDTBuildMainSections(void) {
@@ -2153,6 +2159,8 @@ static NSArray *PDTBuildMainSections(void) {
                 PDTToggleRow(@"Suggestion cards", nil, @[ @"rpl3/card" ], kPrimeDitExtraFeedCards, YES, NO),
                 PDTToggleRow(@"AI answers & summaries", nil, @[ @"rpl3/answers", @"rpl3/ai" ], kPrimeDitAIBoxes, YES,
                              NO),
+                PDTToggleRow(@"Shopping", nil, @[ @"rpl3/cart" ], kPrimeDitShopping, YES, NO),
+                PDTToggleRow(@"Games", nil, @[ @"rpl3/gameController" ], kPrimeDitGameCards, YES, NO),
                 PDTToggleRow(@"NSFW", nil, @[ @"rpl3/nsfw" ], kPrimeDitNSFW, YES, NO),
                 PDTToggleRow(@"Spoilers", nil, @[ @"rpl3/hide", @"rpl3/caution" ], kPrimeDitSpoilers, YES, NO),
                 PDTToggleRow(@"Visited posts", nil, @[ @"rpl3/show", @"rpl3/clock" ], kPrimeDitHideVisitedPosts, YES,
@@ -2163,11 +2171,13 @@ static NSArray *PDTBuildMainSections(void) {
                     kPrimeDitRecommended,
                     @"Posts Reddit adds from communities you don\u2019t follow, like \u201CBecause you visited\u2026\u201D."
                   ],
+                @[ kPrimeDitExtraFeedCards, kPDTSuggestionCardsHelp ],
                 @[
-                    kPrimeDitExtraFeedCards,
-                    @"Cards between posts: related posts, trending topics, AMAs and chat channels."
+                    kPrimeDitAIBoxes,
+                    @"Reddit Answers boxes, the Ask button in search, AI-written summaries and sentiment labels."
                   ],
-                @[ kPrimeDitAIBoxes, @"Reddit Answers boxes and AI-written summaries." ],
+                @[ kPrimeDitShopping, @"Product cards, reviews and shopping categories." ],
+                @[ kPrimeDitGameCards, @"Daily games and Play again cards." ],
                 @[ kPrimeDitHideVisitedPosts, @"Posts you\u2019ve already opened. Home feed only." ],
               ],
         },
@@ -2186,8 +2196,9 @@ static NSArray *PDTBuildMainSections(void) {
             @"title" : @"Posts & comments",
             @"rows" : @[
                 PDTToggleRow(@"Awards", nil, @[ @"rpl3/award" ], kPrimeDitAwards, YES, NO),
-                PDTToggleRow(@"Vote counts", nil, @[ @"rpl3/upvote" ], kPrimeDitScores, YES, NO),
-              ]
+                PDTToggleRow(@"Counts", nil, @[ @"rpl3/upvote" ], kPrimeDitScores, YES, NO),
+              ],
+            @"help" : @[ @[ kPrimeDitScores, @"Votes on posts and comments." ] ],
         },
         @{
             @"title" : @"Comments",
@@ -2209,10 +2220,7 @@ static NSArray *PDTBuildMainSections(void) {
                 PDTToggleRow(@"Pop-ups & nudges", nil, @[ @"rpl3/lightbulb" ], kPrimeDitHideNags, YES, NO),
                 PDTLinkRow(@"Left menu", nil, PDTLeftMenuSummary(), @[ @"rpl3/menu" ], @selector(pdOpenLeftMenu)),
               ],
-            @"help" : @[ @[
-                kPrimeDitHideNags,
-                @"Tooltips, Reddit Pro offers, nudges to post and prompts to turn on notifications."
-              ] ],
+            @"help" : @[ @[ kPrimeDitHideNags, kPDTNagsHelp ] ],
         },
         @{
             @"title" : @"Tabs",

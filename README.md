@@ -32,8 +32,10 @@ PrimeDit adds the switches Reddit never had, inside Reddit’s own settings. On,
 <tbody><tr><td nowrap><img src="images/icons/promoted.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Promoted</b><br>Ads that look like posts.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/recommended.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Recommended</b><br>Posts Reddit adds from communities you don’t follow, like <em>Because you visited…</em></td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/community-recommendations.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Community recommendations</b><br>The carousels of communities to join.</td></tr></tbody>
-<tbody><tr><td nowrap><img src="images/icons/suggestion-cards.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Suggestion cards</b><br>Cards between posts: related posts, trending topics, AMAs and chat channels.</td></tr></tbody>
-<tbody><tr><td nowrap><img src="images/icons/ai-answers-and-summaries.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>AI answers &amp; summaries</b><br>Reddit Answers boxes and AI-written summaries.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/suggestion-cards.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Suggestion cards</b><br>Cards between posts: related posts, trending topics, AMAs, chat channels, news and prompts to post or comment.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/ai-answers-and-summaries.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>AI answers &amp; summaries</b><br>Reddit Answers boxes, the Ask button in search, AI-written summaries and sentiment labels.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/shopping.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Shopping</b><br>Product cards, reviews and shopping categories.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/games.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Games</b><br>Daily games and <em>Play again</em> cards.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/nsfw.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>NSFW</b><br>Posts marked NSFW.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/spoilers.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Spoilers</b><br>Posts marked as spoilers.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/visited-posts.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Visited posts</b><br>Posts you’ve already opened, in the Home feed.</td></tr></tbody>
@@ -51,7 +53,7 @@ PrimeDit adds the switches Reddit never had, inside Reddit’s own settings. On,
 
 <table>
 <tbody><tr><td nowrap><img src="images/icons/awards.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Awards</b><br>The awards on posts and comments.</td></tr></tbody>
-<tbody><tr><td nowrap><img src="images/icons/vote-counts.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Vote counts</b><br>The vote counts on posts and comments.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/vote-counts.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Counts</b><br>The vote counts on posts and comments.</td></tr></tbody>
 </table>
 
 ### Comments
@@ -65,7 +67,7 @@ PrimeDit adds the switches Reddit never had, inside Reddit’s own settings. On,
 ### Interface
 
 <table>
-<tbody><tr><td nowrap><img src="images/icons/pop-ups-and-nudges.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Pop-ups &amp; nudges</b><br>Tooltips, Reddit Pro offers, nudges to post and prompts to turn on notifications.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/pop-ups-and-nudges.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Pop-ups &amp; nudges</b><br>Tooltips, Reddit Pro and Premium offers, nudges to post, and prompts about notifications or incognito.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/left-menu.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Left menu</b><br>Choose which sections of the left menu stay.</td></tr></tbody>
 </table>
 

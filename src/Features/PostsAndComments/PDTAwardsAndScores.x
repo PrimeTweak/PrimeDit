@@ -26,10 +26,10 @@
 }
 - (BOOL)isScoreHidden {
     if (globalPrefs.scores) {
-        PDTCOMPAT_ACTED(PDTCompatVoteCounts, @"Post score");
+        PDTCOMPAT_ACTED(PDTCompatCounts, @"Post score");
         return YES;
     }
-    PDTCOMPAT_READY(PDTCompatVoteCounts);
+    PDTCOMPAT_READY(PDTCompatCounts);
     return %orig;
 }
 %end
@@ -53,10 +53,10 @@
 }
 - (BOOL)isScoreHidden {
     if (globalPrefs.scores) {
-        PDTCOMPAT_ACTED(PDTCompatVoteCounts, @"Comment score");
+        PDTCOMPAT_ACTED(PDTCompatCounts, @"Comment score");
         return YES;
     }
-    PDTCOMPAT_READY(PDTCompatVoteCounts);
+    PDTCOMPAT_READY(PDTCompatCounts);
     return %orig;
 }
 %end

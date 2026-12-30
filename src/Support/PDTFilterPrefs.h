@@ -12,6 +12,8 @@ typedef struct {
     BOOL recommendationCarousels;
     BOOL extraFeedCards;
     BOOL aiBoxes;
+    BOOL shopping;
+    BOOL gameCards;
     BOOL spoilers;
     BOOL hideVisitedPosts;
     BOOL removedComments;

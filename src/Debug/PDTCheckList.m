@@ -13,6 +13,7 @@
 #import "PDTCompatibility.h"
 #import "PDTDataPaths.h"
 #import "PDTPreferences.h"
+#import "PDTProbe.h"
 #import "PDTProofs.h"
 #import "PDTRefresh.h"
 #import <objc/runtime.h>
@@ -24,6 +25,7 @@ NSString *const PDTScreenMenu = @"menu";
 NSString *const PDTScreenReturn = @"return";
 NSString *const PDTScreenPopular = @"popular";
 NSString *const PDTScreenYou = @"you";
+NSString *const PDTScreenHomeTabs = @"home tabs";
 NSString *const PDTDataSection = @"Reddit data";
 
 static NSString *const kPDTTraffic = @"traffic";
@@ -101,7 +103,12 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
                       PDTByScreen(@[ PDTScreenHome ], @"No suggestion card came by"), network),
             PDTOption(PDTCompatAIAnswers, @"Feed", @"AI answers & summaries", @[ @"PDTFeedFilter.x", @"PDTInterface.x" ],
                       @"Removed AI boxes %@", PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No AI box came by"),
-                      network),
+                      [network arrayByAddingObject:@[ @"_TtC20Search_Core_Internal25SearchBarAskAnswersButton", @"",
+                                                      @"k" ]]),
+            PDTOption(PDTCompatShopping, @"Feed", @"Shopping", feed, @"Removed product cards %@",
+                      PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No product card came by"), network),
+            PDTOption(PDTCompatGameCards, @"Feed", @"Games", feed, @"Removed game cards %@",
+                      PDTByScreen(@[ PDTScreenHome, PDTScreenMenu ], @"No game card came by"), network),
             PDTOption(PDTCompatNSFW, @"Feed", @"NSFW", feed, @"Removed NSFW posts %@",
                       PDTByScreen(@[ PDTScreenHome ], @"No NSFW post came by"), network),
             PDTOption(PDTCompatSpoilers, @"Feed", @"Spoilers", feed, @"Removed spoilers %@",
@@ -118,7 +125,7 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
             PDTOption(PDTCompatAwards, @"Posts & comments", @"Awards", @[ @"PDTFeedFilter.x", @"PDTAwardsAndScores.x" ],
                       @"Took awards off %@", PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No post came by"),
                       [PDTMembers(post, awards) arrayByAddingObjectsFromArray:PDTMembers(comment, awards)]),
-            PDTOption(PDTCompatVoteCounts, @"Posts & comments", @"Vote counts",
+            PDTOption(PDTCompatCounts, @"Posts & comments", @"Counts",
                       @[ @"PDTFeedFilter.x", @"PDTAwardsAndScores.x" ], @"Hid vote counts %@",
                       PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No post came by"),
                       @[ @[ post, @"isScoreHidden", @"m" ], @[ comment, @"isScoreHidden", @"m" ] ]),
@@ -136,7 +143,9 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
                       @"Kept a pop-up away %@",
                       PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No pop-up came up"),
                       @[ @[ prompts, @"showUpvotePromptIfNeeded", @"m" ],
-                         @[ @"_TtC14RedditTooltips11TooltipView", @"", @"k" ] ]),
+                         @[ @"_TtC14RedditTooltips11TooltipView", @"", @"k" ],
+                         @[ @"_TtC19Premium_UI_Internal41AnswersPremiumPurchasePopupViewController", @"", @"k" ],
+                         @[ @"_TtC30AnonymousBrowsing_IncognitoNUX24IncognitoNUXTutorialView", @"", @"k" ] ]),
             PDTOption(PDTCompatLeftMenu, @"Interface", @"Left menu", @[ @"PDTLeftMenu.x" ], @"Hid menu sections %@",
                       PDTByScreen(@[ PDTScreenMenu ], @"The menu had no section to show"),
                       [PDTMembers(drawer, @[ @"tableView:viewForHeaderInSection:",
@@ -203,6 +212,8 @@ static NSString *PDTState(PDTCompatOption option) {
         case PDTCompatCommunityRecs: return PDTShown(kPrimeDitRecommendationCarousels, NO, YES);
         case PDTCompatSuggestionCards: return PDTShown(kPrimeDitExtraFeedCards, NO, YES);
         case PDTCompatAIAnswers: return PDTShown(kPrimeDitAIBoxes, NO, YES);
+        case PDTCompatShopping: return PDTShown(kPrimeDitShopping, NO, YES);
+        case PDTCompatGameCards: return PDTShown(kPrimeDitGameCards, NO, YES);
         case PDTCompatNSFW: return PDTShown(kPrimeDitNSFW, NO, YES);
         case PDTCompatSpoilers: return PDTShown(kPrimeDitSpoilers, NO, YES);
         case PDTCompatVisitedPosts: return PDTShown(kPrimeDitHideVisitedPosts, NO, YES);
@@ -210,7 +221,7 @@ static NSString *PDTState(PDTCompatOption option) {
         case PDTCompatSubreddits: return PDTShown(kPrimeDitSubredditsEnabled, NO, NO);
         case PDTCompatMutedUsers: return PDTShown(kPrimeDitMutedUsersEnabled, NO, NO);
         case PDTCompatAwards: return PDTShown(kPrimeDitAwards, NO, YES);
-        case PDTCompatVoteCounts: return PDTShown(kPrimeDitScores, NO, YES);
+        case PDTCompatCounts: return PDTShown(kPrimeDitScores, NO, YES);
         case PDTCompatRemovedComments: return PDTShown(kPrimeDitRemovedComments, NO, YES);
         case PDTCompatAutoMod: return PDTShown(kPrimeDitAutoCollapseAutoMod, NO, NO);
         case PDTCompatThreadLines: return PDTShown(kPrimeDitThreadLinesEnabled, NO, NO);
@@ -431,6 +442,7 @@ NSArray<NSString *> *PDTCheckOwed(NSString *screen) {
     }
     if ([screen isEqualToString:PDTScreenPopular] && !PDTProofCount(PDTProofActed, @[ @"data PopularFeedSdui" ]))
         [owed addObject:@"Popular feed"];
+    if ([screen isEqualToString:PDTScreenHomeTabs] && !PDTProbeHomeTabsDone()) [owed addObject:@"Home tabs"];
     return owed;
 }
 
@@ -516,6 +528,7 @@ NSString *PDTCheckReport(void) {
     if (units.length > 0) [text appendFormat:@"\n--- feed cards no filter knows ---\n%@\n", units];
     NSString *home = PDTCompatHomeReturnText();
     if (home.length > 0) [text appendFormat:@"\n--- Home on return ---\n%@\n", home];
+    [text appendString:PDTProbeReport()];
     [text appendFormat:@"\n--- counts ---\n%@", PDTProofCountsText()];
     NSString *log = PDTCompatLogText();
     if (log.length > 0) [text appendFormat:@"\n--- log ---\n%@\n", log];

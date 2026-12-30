@@ -19,6 +19,8 @@ static inline BOOL PDTPrefBool(NSString *key, BOOL fallback) {
 #define kPrimeDitRecommendationCarousels @"kPrimeDitRecommendationCarousels"
 #define kPrimeDitExtraFeedCards @"kPrimeDitExtraFeedCards"
 #define kPrimeDitAIBoxes @"kPrimeDitAIBoxes"
+#define kPrimeDitShopping @"kPrimeDitShopping"
+#define kPrimeDitGameCards @"kPrimeDitGameCards"
 
 #define kPrimeDitSpoilers @"kPrimeDitSpoilers"
 #define kPrimeDitHideVisitedPosts @"kPrimeDitHideVisitedPosts"

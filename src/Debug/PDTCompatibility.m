@@ -34,10 +34,10 @@ static NSMutableSet<NSString *> *gPathsNoted;
 NSString *PDTCompatProof(PDTCompatOption option) {
     static NSString *const names[PDTCompatOptionCount] = {
         @"promoted", @"recommended", @"nsfw", @"spoilers", @"community recommendations", @"suggestion cards",
-        @"ai answers", @"visited posts", @"keywords", @"subreddits", @"muted users", @"awards", @"vote counts",
+        @"ai answers", @"visited posts", @"keywords", @"subreddits", @"muted users", @"awards", @"counts",
         @"automod", @"removed comments", @"chat tab", @"games tab", @"launch tab", @"account switcher",
         @"compact tab bar", @"home position", @"home refresh", @"pull to refresh", @"nags", @"thread lines",
-        @"left menu", @"backup", @"settings button",
+        @"left menu", @"backup", @"settings button", @"shopping", @"game cards",
     };
     return option > PDTCompatOptionNone && option < PDTCompatOptionCount ? names[option] : @"";
 }
@@ -66,8 +66,11 @@ void PDTCompatPass(PDTCompatOption option) {
 NSArray<NSString *> *PDTCompatPaths(PDTCompatOption option) {
     switch (option) {
         case PDTCompatPromoted: return @[ @"feed", @"post page", @"ad slots" ];
-        case PDTCompatAIAnswers: return @[ @"feed", @"post page", @"summaries" ];
+        case PDTCompatAIAnswers: return @[ @"feed", @"post page", @"summaries", @"search" ];
         case PDTCompatAwards: return @[ @"posts", @"comments", @"models" ];
+        case PDTCompatNags: return @[ @"Answers offer", @"incognito tip" ];
+        case PDTCompatShopping: return @[ @"feed", @"post page" ];
+        case PDTCompatGameCards: return @[ @"feed", @"drawer" ];
         default: return @[];
     }
 }

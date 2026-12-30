@@ -4,6 +4,7 @@
 
 #import "PDTCheckList.h"
 #import "PDTCompatibility.h"
+#import "PDTProbe.h"
 #import "PDTProofs.h"
 #import "PDTRefresh.h"
 #import "PDTTabs.h"
@@ -25,6 +26,10 @@ static NSArray<NSString *> *PDTPostAnswers(void) {
 }
 static NSArray<NSString *> *PDTPopularAnswers(void) {
     return @[ @"PopularFeedSdui" ];
+}
+// The feeds a tab of Home's bar may bring.
+static NSArray<NSString *> *PDTHomeTabAnswers(void) {
+    return @[ @"FollowingFeed", @"HomeFeedSdui", @"HomeFeedSduiBg", @"NewsFeedSdui" ];
 }
 
 static const NSTimeInterval kPDTSettle = 0.4;
@@ -673,6 +678,59 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     return step;
 }
 
+// Home's bar as it shows, then Following and News chosen as a person would, each feed paged
+// once and For You chosen again. The probe measures what each feed brings.
+- (PDTTourStep *)homeTabsStep {
+    PDTTourStep *step = [self step:PDTScreenHomeTabs label:@"Home tabs" estimate:12.0];
+    __weak PDTTour *tour = self;
+    __block BOOL visited = NO;
+    step.open = ^(void (^opened)(NSString *)) {
+        [tour goHomeThen:^{
+            UIView *home = PDTHomeTab().view;
+            PDTProbeNoteHomeTabs([@"bar: " stringByAppendingString:PDTProbeHomeBar(home)]);
+            NSUInteger before = PDTCompatResponseCount(PDTHomeTabAnswers());
+            NSString *how = PDTProbeTapHomeTab(home, @"Following");
+            PDTProbeNoteHomeTabs([@"Following: " stringByAppendingString:how ?: @"not found in the bar"]);
+            [tour wait:how ? kPDTOpening : 0.0
+                 until:^BOOL { return PDTCompatResponseCount(PDTHomeTabAnswers()) > before; }
+                  then:^(BOOL ready) {
+                if (how) PDTProbeNoteHomeTabs([@"Following answered by " stringByAppendingString:
+                                                       ready ? PDTProbeLastFeed() : @"nothing"]);
+                [tour page:PDTMainList(PDTTopController().view) left:ready ? 2 : 0 wait:kPDTPage then:^{
+                    [tour newsThen:^{
+                        visited = YES;
+                        PDTTell(PDTHomeScreen(), @"selectForYouFeed");
+                        opened(nil);
+                    }];
+                }];
+            }];
+        }];
+    };
+    step.shows = ^BOOL { return visited; };
+    step.close = ^{
+        PDTTell(PDTHomeScreen(), @"selectForYouFeed");
+        [tour goHome];
+    };
+    return step;
+}
+
+// News chosen on Home's own screen, where Reddit has it, then its feed paged once.
+- (void)newsThen:(dispatch_block_t)next {
+    UIViewController *home = PDTHomeScreen();
+    SEL news = NSSelectorFromString(@"selectNewsFeedWithDeeplinkURL:");
+    NSURL *url = [NSURL URLWithString:@"https://www.reddit.com/news"];
+    NSUInteger before = PDTCompatResponseCount(PDTHomeTabAnswers());
+    BOOL switched = [home respondsToSelector:news] && ((BOOL (*)(id, SEL, id))objc_msgSend)(home, news, url);
+    PDTProbeNoteHomeTabs(switched ? @"News: Home switched to it" : @"News: Home did not switch");
+    [self wait:switched ? kPDTOpening : 0.0
+         until:^BOOL { return PDTCompatResponseCount(PDTHomeTabAnswers()) > before; }
+          then:^(BOOL ready) {
+        if (switched) PDTProbeNoteHomeTabs([@"News answered by " stringByAppendingString:
+                                                    ready ? PDTProbeLastFeed() : @"nothing"]);
+        [self page:PDTMainList(PDTTopController().view) left:ready ? 1 : 0 wait:kPDTPage then:next];
+    }];
+}
+
 // A long press on the You tab as Reddit receives one; what it opens is closed after.
 - (PDTTourStep *)youStep {
     PDTTourStep *step = [self step:PDTScreenYou label:@"You tab" estimate:3.0];
@@ -695,7 +753,7 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
 
 - (NSArray<PDTTourStep *> *)steps:(BOOL)everything {
     NSArray<PDTTourStep *> *all = @[ [self homeStep], [self postStep], [self inboxStep], [self menuStep],
-                                     [self returnStep], [self popularStep], [self youStep] ];
+                                     [self returnStep], [self popularStep], [self homeTabsStep], [self youStep] ];
     NSMutableArray<PDTTourStep *> *kept = [NSMutableArray array];
     for (PDTTourStep *step in all) {
         if ([PDTProofScreen(step.screen) isEqualToString:kPDTClosed]) continue;

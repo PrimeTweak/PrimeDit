@@ -3,8 +3,8 @@
 #import "PDTPreferences.h"
 #import "PDTCompatibility.h"
 
-// View-level options (Reddit 2026.50): pop-ups and nudges, collapsed ad slots and AI
-// summaries, and colored comment thread lines.
+// View-level options (Reddit 2026.50): pop-ups and nudges, collapsed ad slots, AI summaries
+// and the Ask button, and colored comment thread lines.
 
 static BOOL gHideNags;
 static BOOL gHidePromoted;
@@ -19,6 +19,7 @@ static NSHashTable<UIView *> *gHiddenNagChildViews;
 
 static char kPDTAdSlotStateKey;
 static char kPDTSummaryStateKey;
+static char kPDTAskStateKey;
 static char kPDTNagStateKey;
 static char kPDTThreadLineStateKey;
 static char kPDTPromptHandledKey;
@@ -28,14 +29,16 @@ static char kPDTInterfaceObserver;
 // Compatibility check: the option a collapsed view belongs to.
 static PDTCompatOption PDTCompatOptionForCollapseKey(const void *key) {
     if (key == &kPDTAdSlotStateKey) return PDTCompatPromoted;
-    if (key == &kPDTSummaryStateKey) return PDTCompatAIAnswers;
+    if (key == &kPDTSummaryStateKey || key == &kPDTAskStateKey) return PDTCompatAIAnswers;
     return PDTCompatNags;
 }
 
 // The place a collapsed view counts for, for the options that act in several.
-static NSString *PDTCompatPathForCollapseKey(const void *key) {
+static NSString *PDTCompatPathForCollapseKey(const void *key, UIView *view) {
     if (key == &kPDTAdSlotStateKey) return @"ad slots";
-    return key == &kPDTSummaryStateKey ? @"summaries" : nil;
+    if (key == &kPDTSummaryStateKey) return @"summaries";
+    if (key == &kPDTAskStateKey) return @"search";
+    return strstr(object_getClassName(view), "IncognitoNUX") ? @"incognito tip" : nil;
 }
 #endif
 
@@ -57,11 +60,14 @@ static void PDTLoadInterfacePrefs(void) {
 
 #pragma mark - Class matching
 
+// Reddit 2026.50 adds the Premium offer of Reddit Answers and the incognito tutorial.
 static BOOL PDTCstringLooksLikeNag(const char *n) {
     if (!n) return NO;
     if (strstr(n, "RedditAppSettings") || strstr(n, "AccountSettings")) return NO;
     if (strstr(n, "ContributionKickstarting")) return strstr(n, "EntryPoint") && strstr(n, "SliceView");
     if (strstr(n, "NudgeToCrosspost") || strstr(n, "RedditProUpsell")) return strstr(n, "SliceView") != NULL;
+    if (strstr(n, "AnswersPremiumPurchase")) return strstr(n, "PopupViewController") != NULL;
+    if (strstr(n, "IncognitoNUXTutorialView")) return YES;
     return strstr(n, "RedditTooltips") && strstr(n, "TooltipView");
 }
 
@@ -72,6 +78,7 @@ enum {
     kPDTFlagPromptView = 1 << 3,
     kPDTFlagSummary = 1 << 4,
     kPDTFlagNag = 1 << 5,
+    kPDTFlagAskButton = 1 << 6,
 };
 
 // Per-class flags, computed once; only called on the main thread.
@@ -91,6 +98,7 @@ static NSUInteger PDTClassFlags(Class cls) {
                 (strstr(n, "RequestPermission") || strstr(n, "PrePrompt")))
             flags |= kPDTFlagPromptView;
         if (strstr(n, "ConversationSummarySliceView")) flags |= kPDTFlagSummary;
+        if (strstr(n, "SearchBarAskAnswersButton")) flags |= kPDTFlagAskButton;
         if (PDTCstringLooksLikeNag(n)) flags |= kPDTFlagNag;
     }
     CFDictionarySetValue(cache, (__bridge const void *)cls, (const void *)(uintptr_t)flags);
@@ -156,7 +164,7 @@ static void PDTSetCollapsed(UIView *view, BOOL collapse, const void *key, BOOL r
         }
         if (changed && first && relayoutList) PDTInvalidateEnclosingList(view);
         if (first)
-            PDTCOMPAT_ACTED_ON(PDTCompatOptionForCollapseKey(key), PDTCompatPathForCollapseKey(key), @"%s",
+            PDTCOMPAT_ACTED_ON(PDTCompatOptionForCollapseKey(key), PDTCompatPathForCollapseKey(key, view), @"%s",
                                object_getClassName(view));
         return;
     }
@@ -177,7 +185,7 @@ static void PDTSetCollapsed(UIView *view, BOOL collapse, const void *key, BOOL r
 }
 
 static void PDTApplyNagView(UIView *view) {
-    if (!gHideNags) PDTCOMPAT_READY(PDTCompatNags);
+    if (!gHideNags) PDTCOMPAT_READY_ON(PDTCompatNags, PDTCompatPathForCollapseKey(&kPDTNagStateKey, view));
     PDTSetCollapsed(view, gHideNags, &kPDTNagStateKey, YES);
     if (![view respondsToSelector:NSSelectorFromString(@"dismissOverlay")]) return;
     id overlay = nil;
@@ -346,6 +354,13 @@ static BOOL PDTShouldSuppressNagController(UIViewController *vc) {
     return NO;
 }
 
+#if PRIMEDIT_DEBUG
+// The place a blocked controller counts for, for the pop-ups that have one.
+static NSString *PDTCompatPathForController(UIViewController *vc) {
+    return strstr(object_getClassName(vc), "AnswersPremiumPurchase") ? @"Answers offer" : nil;
+}
+#endif
+
 static UIViewController *PDTOwningViewController(UIView *view) {
     for (UIResponder *r = view.nextResponder; r; r = r.nextResponder)
         if ([r isKindOfClass:UIViewController.class]) return (UIViewController *)r;
@@ -486,6 +501,10 @@ NSString *PDTCompatCheckThreadLines(void) {
         if (!gHideAIBoxes) PDTCOMPAT_READY_ON(PDTCompatAIAnswers, @"summaries");
         PDTSetCollapsed(self, gHideAIBoxes, &kPDTSummaryStateKey, YES);
     }
+    if (flags & kPDTFlagAskButton) {
+        if (!gHideAIBoxes) PDTCOMPAT_READY_ON(PDTCompatAIAnswers, @"search");
+        PDTSetCollapsed(self, gHideAIBoxes, &kPDTAskStateKey, NO);
+    }
     if (flags & kPDTFlagNag) PDTApplyNagView(self);
 }
 %end
@@ -493,12 +512,13 @@ NSString *PDTCompatCheckThreadLines(void) {
 %hook UIViewController
 - (void)presentViewController:(UIViewController *)vc animated:(BOOL)animated completion:(void (^)(void))completion {
     if (gHideNags && (PDTIsNotificationPermissionPrompt(vc) || PDTShouldSuppressNagController(vc))) {
-        PDTCOMPAT_ACTED(PDTCompatNags, @"Blocked %s", object_getClassName(vc));
+        PDTCOMPAT_ACTED_ON(PDTCompatNags, PDTCompatPathForController(vc), @"Blocked %s", object_getClassName(vc));
         if (completion) completion();
         return;
     }
 #if PRIMEDIT_DEBUG
-    if (!gHideNags && (PDTIsNotificationPermissionPrompt(vc) || PDTObjectLooksLikeNag(vc))) PDTCOMPAT_READY(PDTCompatNags);
+    if (!gHideNags && (PDTIsNotificationPermissionPrompt(vc) || PDTObjectLooksLikeNag(vc)))
+        PDTCOMPAT_READY_ON(PDTCompatNags, PDTCompatPathForController(vc));
 #endif
     %orig;
 }

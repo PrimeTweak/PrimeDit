@@ -9,12 +9,13 @@
 #import "PDTFilterPrefs.h"
 #import "PDTTabs.h"
 #import "PDTRefresh.h"
+#import "PDTProbe.h"
 
 // GraphQL operations that never carry feed content.
 static NSSet<NSString *> *ignoredOperationsSet;
 
-// Feed-unit type matching (recommendation carousels, discovery/trending cards,
-// AI answer boxes), with type names as of Reddit 2026.50.
+// Feed-unit type matching (recommendation carousels, suggestion cards, AI answer boxes,
+// shopping and game cards), with type names as of Reddit 2026.50.
 static BOOL PDTTypeNameContainsAny(NSString *typeName, NSArray<NSString *> *needles) {
     for (NSString *needle in needles)
         if ([typeName containsString:needle]) return YES;
@@ -34,12 +35,23 @@ static PDTCompatOption PDTFeedUnitDropReason(id nodeObj, PrimeDitPrefs prefs) {
             PDTTypeNameContainsAny(typeName, @[ @"RelatedPostsFeedUnit", @"SearchTrendingFeedUnit",
                                                @"OnboardingEntrypointFeedUnit",
                                                @"CommunityInspirationPromptFeedUnit", @"ChatChannelsFeedUnit",
-                                               @"AmaCarouselFeedUnit", @"FeaturedCommunitiesFeedUnit" ]))
+                                               @"AmaCarouselFeedUnit", @"FeaturedCommunitiesFeedUnit",
+                                               @"PostContributionGuidance", @"NewsTerminalCTA" ]))
         return PDTCompatSuggestionCards;
     if (prefs.aiBoxes &&
             PDTTypeNameContainsAny(typeName, @[ @"RelatedAnswers", @"AnswerClustersPDPComponent",
-                                               @"RichEntitySentimentSummary" ]))
+                                               @"RichEntitySentimentSummary", @"CommentPreviewWithSentiment" ]))
         return PDTCompatAIAnswers;
+    // Reddit 2026.50's product cards, reviews and shopping categories.
+    if (prefs.shopping &&
+            PDTTypeNameContainsAny(typeName, @[ @"Shopping", @"ProductOverview", @"RichEntityConversation",
+                                               @"RichEntityRelatedEntities", @"ReviewsConversations" ]))
+        return PDTCompatShopping;
+    // Daily games and the games played lately.
+    if (prefs.gameCards &&
+            PDTTypeNameContainsAny(typeName, @[ @"DevvitDailyCollection", @"DailyHabit", @"RecentGames",
+                                               @"DevvitRecentlyPlayed" ]))
+        return PDTCompatGameCards;
     return PDTCompatOptionNone;
 }
 
@@ -249,8 +261,8 @@ static NSString *PDTNormalizedCommentID(id v) {
 
 static BOOL PDTAnyDropEnabled(PrimeDitPrefs prefs) {
     return prefs.promoted || prefs.nsfw || prefs.recommendationCarousels || prefs.extraFeedCards ||
-           prefs.aiBoxes || prefs.spoilers || prefs.hideVisitedPosts || prefs.removedComments ||
-           prefs.keywordsEnabled || prefs.subredditsEnabled || prefs.mutedUsers;
+           prefs.aiBoxes || prefs.shopping || prefs.gameCards || prefs.spoilers || prefs.hideVisitedPosts ||
+           prefs.removedComments || prefs.keywordsEnabled || prefs.subredditsEnabled || prefs.mutedUsers;
 }
 
 static BOOL PDTIsHomeFeedRequest(NSString *operationName, NSString *body) {
@@ -264,11 +276,18 @@ static BOOL PDTIsHomeFeedRequest(NSString *operationName, NSString *body) {
     return NO;
 }
 
-// Where an answer shows: on a post's page, or in a feed.
+// Where an answer shows: on a post's page, in the left menu, or in a feed.
 static NSString *PDTPlaceOf(NSString *operation) {
     for (NSString *mark in @[ @"PostInfoById", @"Pdp", @"PDP", @"PostDetail" ])
         if ([operation containsString:mark]) return @"post page";
-    return @"feed";
+    return [operation containsString:@"Drawer"] ? @"drawer" : @"feed";
+}
+
+// The pages a product card opens, which Shopping leaves whole.
+static BOOL PDTIsShoppingPage(NSString *operation) {
+    for (NSString *page in @[ @"ReviewsConversationsFeed", @"RichEntityCategoryPage", @"ProductOverviewCommunities" ])
+        if ([operation isEqualToString:page]) return YES;
+    return NO;
 }
 
 #if PRIMEDIT_DEBUG
@@ -368,9 +387,9 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString 
         PDTApplyAwards(node, prefs, @"posts");
         if (prefs.scores) {
             node[@"isScoreHidden"] = @YES;
-            PDTCOMPAT_ACTED(PDTCompatVoteCounts, @"%@", typeName);
+            PDTCOMPAT_ACTED(PDTCompatCounts, @"%@", typeName);
         } else {
-            PDTCOMPAT_READY(PDTCompatVoteCounts);
+            PDTCOMPAT_READY(PDTCompatCounts);
         }
         if (prefs.nsfw && [node[@"isNsfw"] boolValue]) node[@"isHidden"] = @YES;
     }
@@ -378,9 +397,9 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString 
         PDTApplyAwards(node, prefs, @"comments");
         if (prefs.scores) {
             node[@"isScoreHidden"] = @YES;
-            PDTCOMPAT_ACTED(PDTCompatVoteCounts, @"%@", typeName);
+            PDTCOMPAT_ACTED(PDTCompatCounts, @"%@", typeName);
         } else {
-            PDTCOMPAT_READY(PDTCompatVoteCounts);
+            PDTCOMPAT_READY(PDTCompatCounts);
         }
         NSDictionary *authorInfo = node[@"authorInfo"];
         id authorId = [authorInfo isKindOfClass:NSDictionary.class] ? authorInfo[@"id"] : nil;
@@ -430,9 +449,9 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString 
                 if (![cell[@"__typename"] isEqualToString:@"ActionCell"]) continue;
                 if (prefs.scores) {
                     cell[@"isScoreHidden"] = @YES;
-                    PDTCOMPAT_ACTED(PDTCompatVoteCounts, @"ActionCell");
+                    PDTCOMPAT_ACTED(PDTCompatCounts, @"ActionCell");
                 } else {
-                    PDTCOMPAT_READY(PDTCompatVoteCounts);
+                    PDTCOMPAT_READY(PDTCompatCounts);
                 }
             }
         }
@@ -512,6 +531,8 @@ static BOOL PDTPrefsHave(PrimeDitPrefs prefs, PDTCompatOption option) {
         case PDTCompatCommunityRecs: return prefs.recommendationCarousels;
         case PDTCompatSuggestionCards: return prefs.extraFeedCards;
         case PDTCompatAIAnswers: return prefs.aiBoxes;
+        case PDTCompatShopping: return prefs.shopping;
+        case PDTCompatGameCards: return prefs.gameCards;
         case PDTCompatVisitedPosts: return prefs.hideVisitedPosts;
         case PDTCompatRemovedComments: return prefs.removedComments;
         case PDTCompatKeywords: return prefs.keywordsEnabled;
@@ -527,7 +548,7 @@ static PrimeDitPrefs PDTAllRemoving(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     PrimeDitPrefs all = {0};
     all.promoted = all.nsfw = all.spoilers = YES;
-    all.recommendationCarousels = all.extraFeedCards = all.aiBoxes = YES;
+    all.recommendationCarousels = all.extraFeedCards = all.aiBoxes = all.shopping = all.gameCards = YES;
     all.hideVisitedPosts = all.removedComments = YES;
     all.keywordsEnabled = [defaults arrayForKey:kPrimeDitKeywords].count > 0;
     all.subredditsEnabled = [defaults arrayForKey:kPrimeDitSubreddits].count > 0;
@@ -662,6 +683,9 @@ static void PDTCompatInspectJSON(id value, PrimeDitPrefs prefs, PrimeDitPrefs al
                     }
                 }
 
+#if PRIMEDIT_DEBUG
+                PDTProbeIgnoredAnswer(operationName, bodyString, data);
+#endif
                 // Operations that never carry feed content skip parsing.
                 if ([ignoredOperationsSet containsObject:operationName]) {
                     return completionHandler(data, response, error);
@@ -681,10 +705,12 @@ static void PDTCompatInspectJSON(id value, PrimeDitPrefs prefs, PrimeDitPrefs al
                         PDTApplySplitTabBadges([json valueForKeyPath:@"data.badgeIndicators"]);
 
                 PrimeDitPrefs prefs = globalPrefs;
+                if (PDTIsShoppingPage(operationName)) prefs.shopping = NO;
                 BOOL homeFeed = PDTIsHomeFeedRequest(operationName, bodyString);
                 PDTCOMPAT_RESPONSE(operationName);
                 NSString *place = PDTPlaceOf(operationName);
 #if PRIMEDIT_DEBUG
+                PDTProbeAnswer(operationName, bodyString, json);
                 // A Home feed answer without a page cursor starts the feed again from its top.
                 if (homeFeed) {
                     NSRange cursor = [bodyString rangeOfString:@"\"after\"\\s*:\\s*\""
