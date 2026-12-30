@@ -87,6 +87,28 @@ static UIViewController *PDTControllerOfClass(NSString *runtimeName) {
                : nil;
 }
 
+// An object another one keeps to itself.
+static id PDTHeldBy(id owner, const char *name) {
+    Ivar held = owner ? class_getInstanceVariable(object_getClass(owner), name) : NULL;
+    return held ? object_getIvar(owner, held) : nil;
+}
+
+// Reddit moves its whole screen into its left menu and takes it back once the menu has slid
+// away, so the menu closes the way a tap next to it does: with its animation. Whether it was open.
+static BOOL PDTCloseMenu(void) {
+    UIViewController *menu = PDTControllerNamed(kPDTDrawerName);
+    while (menu.parentViewController) menu = menu.parentViewController;
+    if (!menu.presentingViewController) return NO;
+    if (menu.isBeingDismissed) return YES;
+    UIPresentationController *holder = menu.presentationController;
+    UIViewController *screen = PDTHeldBy(holder, "rootViewController");
+    UIView *place = PDTHeldBy(holder, "originalParentView");
+    [menu.presentingViewController dismissViewControllerAnimated:YES completion:^{
+        if (place && screen.viewIfLoaded && screen.view.superview != place) [place addSubview:screen.view];
+    }];
+    return YES;
+}
+
 // The controller on top: the last one presented, or the top of the selected tab. Reddit
 // 2026.50 holds its tab bar inside a root container, so the tabs are what shows under it.
 static UIViewController *PDTTopController(void) {
@@ -545,7 +567,7 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
 // Closes what is open over the tabs and comes back to the top of Home.
 - (void)goHome {
     UIViewController *root = PDTMainWindow().rootViewController;
-    if (root.presentedViewController) [root dismissViewControllerAnimated:NO completion:nil];
+    if (!PDTCloseMenu() && root.presentedViewController) [root dismissViewControllerAnimated:NO completion:nil];
     UITabBarController *tabs = PDTTabBar();
     UIViewController *home = PDTHomeTab();
     if (home && tabs.selectedViewController != home) tabs.selectedViewController = home;
@@ -713,10 +735,6 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     step.shows = ^BOOL { return PDTControllerNamed(kPDTDrawerName) != nil; };
     step.close = ^{
         [tour note:PDTCompatLeftMenuSeen()];
-        UIViewController *menu = PDTControllerNamed(kPDTDrawerName);
-        UIViewController *shown = menu;
-        while (shown.parentViewController) shown = shown.parentViewController;
-        if (shown.presentingViewController) [shown.presentingViewController dismissViewControllerAnimated:NO completion:nil];
         [tour goHome];
     };
     return step;
@@ -888,7 +906,10 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     [self closeStep:step];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:kPDTStepKey];
     _index++;
-    [self after:2.0 * kPDTSettle do:^{ [self runStep]; }];
+    // The next screen waits for this one to be gone.
+    [self wait:kPDTOpening
+         until:^BOOL { return PDTMainWindow().rootViewController.presentedViewController == nil; }
+          then:^(BOOL gone) { [self after:2.0 * kPDTSettle do:^{ [self runStep]; }]; }];
 }
 
 - (void)closeStep:(PDTTourStep *)step {

@@ -108,9 +108,10 @@ static BOOL PDTNoShareNudges(void) {
     return [NSUserDefaults.standardUserDefaults boolForKey:kPrimeDitHideNags];
 }
 
-// The offers to share a post after saving it, and after posting it.
+// The offers to share a post after saving it, after posting it, and after an upvote on its page.
 PDT_SWITCH(shareAfterSaving, PDTNoShareNudges())
 PDT_SWITCH(shareAfterPosting, PDTNoShareNudges())
+PDT_SWITCH(shareAfterUpvoting, PDTNoShareNudges())
 
 #pragma mark - Start
 
@@ -131,6 +132,7 @@ __attribute__((constructor)) static void PDTExperimentsStart(void) {
         PDT_READER(PDT_FEED_READER "04HomeF26CachePrefetchInfraVariantsOGRszrlE04homefjkL0AIvgZ", homeKeptPage),
         PDT_READER(PDT_SHARE_READER "14shareNudgeSaveACvau", shareAfterSaving),
         PDT_READER(PDT_SHARE_READER "22shareNudgePostCreationACvau", shareAfterPosting),
+        PDT_READER(PDT_SHARE_READER "16shareNudgeV2GateACvau", shareAfterUpvoting),
     };
     rebind_symbols(readers, sizeof(readers) / sizeof(readers[0]));
 }
@@ -151,7 +153,8 @@ NSString *PDTExperimentsText(void) {
     return [@[
         PDT_READ_TEXT(forYouFollowing, @"For You and Following"), PDT_READ_TEXT(homeInParts, @"Home in parts"),
         PDT_READ_TEXT(homeKeptPage, @"Home from a kept page"), PDT_READ_TEXT(shareAfterSaving, @"share after saving"),
-        PDT_READ_TEXT(shareAfterPosting, @"share after posting")
+        PDT_READ_TEXT(shareAfterPosting, @"share after posting"),
+        PDT_READ_TEXT(shareAfterUpvoting, @"share after an upvote")
     ] componentsJoinedByString:@"\n"];
 }
 #endif

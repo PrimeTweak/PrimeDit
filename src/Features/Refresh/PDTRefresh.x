@@ -2,9 +2,10 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
-#import <mach/mach.h>
 #import "PDTPreferences.h"
 #import "PDTCompatibility.h"
+#import "PDTProbe.h"
+#import "PDTSwift.h"
 #import "PDTTabs.h"
 #import "PDTRefresh.h"
 
@@ -63,7 +64,9 @@ void PDTCompatHomeFeedAnswered(NSString *operation, BOOL fromTop) {
 }
 
 NSString *PDTCompatHomeReturnText(void) {
-    NSString *watch = gHomeScreenWatched ? @"Home screen reload: watched" : @"Home screen reload: not found yet";
+    NSString *watch = [NSString
+            stringWithFormat:@"Home screen reload: %@ \u00b7 Reddit reloads its feeds after %.0f min away",
+                             gHomeScreenWatched ? @"watched" : @"not found yet", PDTProbeReloadDelay() / 60.0];
     @synchronized (gHomeLines) {
         return [[@[ watch ] arrayByAddingObjectsFromArray:gHomeLines] componentsJoinedByString:@"\n"];
     }
@@ -333,16 +336,15 @@ typedef __attribute__((swiftcall)) void (*PDTFeedMethod)(const void *event, cons
 static PDTFeedMethod orig_feedAppReturned;
 
 #if PRIMEDIT_DEBUG
-static const CFTimeInterval kPDTLongestDelay = 30.0 * 60.0;
 static CFAbsoluteTime gAppLeftTime;
 
-// Only an absence that every delay Reddit tries is shorter than proves something.
+// Only an absence longer than the account's delay proves something.
 static void PDTNoteAppReturn(void) {
     CFTimeInterval away = gAppLeftTime ? CFAbsoluteTimeGetCurrent() - gAppLeftTime : 0;
     PDTHomeEvent([NSString stringWithFormat:@"a feed heard of the return, %.0f min away%@", away / 60.0,
                                             gKeepHomeFeed ? @" (held)" : @""]);
     PDTCOMPAT_REACHED(PDTCompatKeepHomeFeed, @"app return");
-    if (away < kPDTLongestDelay) return;
+    if (away < PDTProbeReloadDelay()) return;
     if (gKeepHomeFeed) {
         PDTCOMPAT_ACTED(PDTCompatKeepHomeFeed, @"Reload held after %.0f min away", away / 60.0);
     } else {
@@ -359,12 +361,6 @@ static __attribute__((swiftcall)) void PDTFeedAppReturned(const void *event, con
     if (!gKeepHomeFeed) orig_feedAppReturned(event, type, table, feed);
 }
 
-static BOOL PDTIsRedditCode(const void *address) {
-    Dl_info info;
-    return address && dladdr(address, &info) && info.dli_fname &&
-           [@(info.dli_fname) hasPrefix:NSBundle.mainBundle.bundlePath];
-}
-
 static void PDTReplaceFeedAppReturn(void) {
     const void *protocol = dlsym(RTLD_DEFAULT, "$s17AppEventResponder0a15DidBecomeActiveC0Mp");
     const void *const *(*tableFor)(const void *, const void *) =
@@ -372,15 +368,8 @@ static void PDTReplaceFeedAppReturn(void) {
     Class feed = NSClassFromString(@"_TtC12FeedKit_Core17FeedListViewModel");
     const void **table = protocol && tableFor && feed ? (const void **)tableFor((__bridge const void *)feed, protocol)
                                                       : NULL;
-    // The table starts with its own description; the protocol's one method follows.
-    if (!table || !PDTIsRedditCode(table[1])) {
+    if (!PDTReplaceInTable(table, 1, (const void *)PDTFeedAppReturned, (const void **)&orig_feedAppReturned))
         PDTCOMPAT_FAIL(PDTCompatKeepHomeFeed, @"The reload when the app comes back was not found");
-        return;
-    }
-    vm_address_t page = (vm_address_t)&table[1] & ~(vm_address_t)(vm_page_size - 1);
-    if (vm_protect(mach_task_self(), page, vm_page_size, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) return;
-    orig_feedAppReturned = (PDTFeedMethod)table[1];
-    table[1] = (const void *)PDTFeedAppReturned;
 }
 
 static void PDTInstallKeepFeedHooks(void) {

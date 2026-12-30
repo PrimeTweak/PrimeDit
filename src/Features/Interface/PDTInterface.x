@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 #import "PDTPreferences.h"
 #import "PDTCompatibility.h"
+#import "PDTSwift.h"
 
 // View-level options (Reddit 2026.50): pop-ups and nudges, collapsed ad slots, AI summaries
 // and the Ask button, and colored comment thread lines.
@@ -560,6 +561,39 @@ NSString *PDTCompatCheckThreadLines(void) {
 }
 %end
 
+// Reddit 2026.50 asks for its notification prompts through one Swift method, with what led to
+// it: a post, a comment, a follow, an upvote or a chat. The prompts of its settings and of its
+// launch come the same way and stay.
+typedef __attribute__((swiftcall)) void (*PDTPromptMethod)(uint64_t reason, uint64_t detail, uint64_t kind,
+                                                           const void *type, const void *table,
+                                                           __attribute__((swift_context)) void *manager);
+static PDTPromptMethod orig_askForNotifications;
+static const uint8_t kPDTPlainReason = 2;
+static const uint64_t kPDTUpvoteReason = 4;
+static const uint64_t kPDTLastActionReason = 6;
+
+static __attribute__((swiftcall)) void PDTAskForNotifications(uint64_t reason, uint64_t detail, uint64_t kind,
+                                                              const void *type, const void *table,
+                                                              __attribute__((swift_context)) void *manager) {
+    if ((uint8_t)kind == kPDTPlainReason && reason <= kPDTLastActionReason) {
+#if PRIMEDIT_DEBUG
+        NSString *path = reason == kPDTUpvoteReason ? @"upvote prompt" : @"notification prompts";
+        if (!gHideNags) PDTCOMPAT_READY_ON(PDTCompatNags, path);
+        if (gHideNags) PDTCOMPAT_ACTED_ON(PDTCompatNags, path, @"Notification prompt skipped");
+#endif
+        if (gHideNags) return;
+    }
+    orig_askForNotifications(reason, detail, kind, type, table, manager);
+}
+
+static void PDTReplacePromptMethod(void) {
+    Class manager = NSClassFromString(
+            @"_TtC45Notifications_NotificationsPrompting_Internal36PushNotificationPromptingManagerImpl");
+    const void **table = PDTProtocolTable(manager, "PushNotificationPromptingManager");
+    if (!PDTReplaceInTable(table, 1, (const void *)PDTAskForNotifications, (const void **)&orig_askForNotifications))
+        PDTCOMPAT_FAIL(PDTCompatNags, @"Reddit's notification prompts were not found");
+}
+
 %group PromptBridge
 %hook PushNotificationPromptingManagerObjC
 - (void)showUpvotePromptIfNeeded {
@@ -582,4 +616,7 @@ NSString *PDTCompatCheckThreadLines(void) {
     %init(PromptBridge,
                 PushNotificationPromptingManagerObjC = objc_getClass(
                         "_TtC47Notifications_NotificationsPrompting_ObjCBridge36PushNotificationPromptingManagerObjC"));
+    // Once Reddit is up, since the table takes a moment to find and no prompt comes that early.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
+                   ^{ PDTReplacePromptMethod(); });
 }

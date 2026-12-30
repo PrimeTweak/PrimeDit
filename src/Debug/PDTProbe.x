@@ -140,6 +140,22 @@ void PDTProbeIgnoredAnswer(NSString *operation, NSString *body, NSData *data) {
     if (sent) PDTProbeFindExperiments(sent, [operation stringByAppendingString:@" (sent)"]);
 }
 
+// Reddit names the answers of this experiment after its two delays, as in "10m_5m": its feeds
+// first, then its ads. Without an answer it waits 30 minutes.
+NSTimeInterval PDTProbeReloadDelay(void) {
+    static const NSTimeInterval usual = 30.0 * 60.0;
+    NSString *answer = nil;
+    @synchronized (gProbeLock) {
+        answer = gExperiments[@"ios_ads_feed_refresh_timeouts"];
+    }
+    NSRange named = [answer ?: @"" rangeOfString:@"\"[0-9]+[ms]_[0-9]+[ms]" options:NSRegularExpressionSearch];
+    if (named.location == NSNotFound) return usual;
+    NSString *delays = [answer substringWithRange:named];
+    NSTimeInterval first = [delays substringFromIndex:1].doubleValue;
+    BOOL minutes = [[delays componentsSeparatedByString:@"_"].firstObject hasSuffix:@"m"];
+    return minutes ? first * 60.0 : first;
+}
+
 #pragma mark - Home's requests
 
 // Every request for a feed of Home, whichever way Reddit sends it, against those whose answer

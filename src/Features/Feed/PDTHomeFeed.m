@@ -5,8 +5,8 @@
 #import <dlfcn.h>
 
 // Reddit 2026.50 asks for Home and for Following with the same variables and gets the same cards.
-// For each page of Home, a page of Following is asked for as well, and its posts go before
-// Home's own, one for one.
+// For each page of Home, a page of Following is asked for as well, and its posts are shuffled
+// with Home's own, up to one for one.
 
 static NSString *const kPDTHomeName = @"HomeFeedSdui";
 static NSString *const kPDTHomeAheadName = @"HomeFeedSduiBg"; // fetched while Reddit is in the background
@@ -203,6 +203,19 @@ static BOOL PDTIsPostCard(NSDictionary *card) {
     return [@[ @"CellGroup", @"PostPreviewComponent" ] containsObject:type ?: @""] && !PDTIsAdCard(card);
 }
 
+// Two lists in one with no pattern: each place goes to one of them at random, by how many it has
+// left. Both keep their own order, so what Reddit ranks first stays near the top.
+static NSArray *PDTShuffled(NSArray *one, NSArray *other) {
+    NSMutableArray *all = [NSMutableArray arrayWithCapacity:one.count + other.count];
+    NSUInteger first = 0, second = 0;
+    while (first < one.count || second < other.count) {
+        NSUInteger left = one.count - first;
+        uint32_t both = (uint32_t)(left + other.count - second);
+        [all addObject:arc4random_uniform(both) < left ? one[first++] : other[second++]];
+    }
+    return all;
+}
+
 #pragma mark - The posts of Following
 
 // One run of Home from its top: the posts of Following waiting for a place, and those that have one.
@@ -296,41 +309,35 @@ static BOOL PDTIsPostCard(NSDictionary *card) {
     return PDTNamesPost(name) && [_placed containsObject:name];
 }
 
-// A page of Home with a post of Following before each of its own cards; nil to leave it as it is.
+// A page of Home shuffled with as many posts of Following; nil to leave it as it is.
 - (NSData *)mixInto:(NSData *)data place:(NSString *)place {
     NSMutableDictionary *json = [NSJSONSerialization JSONObjectWithData:data
                                                                 options:NSJSONReadingMutableContainers
                                                                   error:nil];
     NSMutableArray *cards = (NSMutableArray *)PDTDictionaryAt(json, @"data.homeV3.elements")[@"edges"];
     if (![cards isKindOfClass:NSMutableArray.class]) return nil;
-    NSMutableArray *mixed = [NSMutableArray array];
-    NSUInteger brought = 0, repeated = 0;
+    NSMutableArray *own = [NSMutableArray array];
+    NSMutableArray *brought = [NSMutableArray array];
     @synchronized (self) {
-        NSMutableIndexSet *seen = [NSMutableIndexSet indexSet];
-        [cards enumerateObjectsUsingBlock:^(NSDictionary *card, NSUInteger index, BOOL *stop) {
+        NSUInteger places = 0;
+        for (NSDictionary *card in cards) {
+            if (!PDTIsAdCard(card)) places++;
+            if ([self alreadyBrought:card]) continue;
+            [own addObject:card];
             NSString *name = PDTCardName(card);
-            if ([self alreadyBrought:card]) {
-                [seen addIndex:index];
-            } else if (name) {
-                [self->_home addObject:name];
-            }
-        }];
-        for (NSUInteger index = 0; index < cards.count; index++) {
-            NSDictionary *post = PDTIsAdCard(cards[index]) ? nil : [self nextPost];
-            if (post) [mixed addObject:post];
-            if (post) brought++;
-            if (![seen containsIndex:index]) [mixed addObject:cards[index]];
+            if (name) [_home addObject:name];
         }
-        repeated = seen.count;
-#if PRIMEDIT_DEBUG
-        [self note:cards brought:brought repeated:repeated place:place];
-#endif
+        for (NSDictionary *post = nil; brought.count < places && (post = [self nextPost]);) [brought addObject:post];
     }
-    if (!brought && !repeated) return nil;
-    if (brought) {
+    if (!brought.count && own.count == cards.count) return nil;
+    if (brought.count) {
         PDTCOMPAT_PASS(PDTCompatHomeTabs);
-        PDTCOMPAT_ACTED_ON(PDTCompatHomeTabs, place, @"%lu posts of Following", (unsigned long)brought);
+        PDTCOMPAT_ACTED_ON(PDTCompatHomeTabs, place, @"%lu posts of Following", (unsigned long)brought.count);
     }
+    NSArray *mixed = PDTShuffled(brought, own);
+#if PRIMEDIT_DEBUG
+    [self note:mixed brought:brought repeated:cards.count - own.count place:place];
+#endif
     [cards setArray:mixed];
     [self remember];
     return [NSJSONSerialization dataWithJSONObject:json options:0 error:nil];
@@ -355,21 +362,37 @@ static BOOL PDTIsPostCard(NSDictionary *card) {
 
 #if PRIMEDIT_DEBUG
 static NSMutableArray<NSString *> *gPages;
+static const NSUInteger kPDTMostLines = 120;
 
-- (void)note:(NSArray *)cards brought:(NSUInteger)brought repeated:(NSUInteger)repeated place:(NSString *)place {
-    NSUInteger named = 0;
-    for (NSDictionary *card in cards)
-        if (PDTNamesPost(PDTCardName(card))) named++;
-    NSString *line = [NSString
-            stringWithFormat:@"%@: %lu of Reddit\u2019s cards (%lu with their post), %lu from Following, %lu already "
-                             @"brought \u00b7 %lu waiting%@",
-                             place, (unsigned long)cards.count, (unsigned long)named, (unsigned long)brought,
-                             (unsigned long)repeated, (unsigned long)_waiting.count,
-                             _ended ? @", no more pages" : _asking ? @", still asking" : @""];
+// The community of a card, from the address of its post.
+static NSString *PDTCommunity(NSDictionary *card) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:card options:NSJSONWritingWithoutEscapingSlashes error:nil];
+    NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    for (NSString *look in @[ @"r/[A-Za-z0-9_]+(?=/comments/)", @"(?<=\")r/[A-Za-z0-9_]+", @"u/[A-Za-z0-9_-]+" ]) {
+        NSRange found = [text ?: @"" rangeOfString:look options:NSRegularExpressionSearch];
+        if (found.location != NSNotFound) return [text substringWithRange:found];
+    }
+    return @"no community named";
+}
+
+// The page as it goes on screen, each card with the feed it comes from.
+- (void)note:(NSArray *)mixed brought:(NSArray *)brought repeated:(NSUInteger)repeated place:(NSString *)place {
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    [lines addObject:[NSString stringWithFormat:@"%@: %lu from For You, %lu from Following, %lu already brought "
+                                                @"\u00b7 %lu waiting%@",
+                                                place, (unsigned long)(mixed.count - brought.count),
+                                                (unsigned long)brought.count, (unsigned long)repeated,
+                                                (unsigned long)_waiting.count,
+                                                _ended ? @", no more pages" : _asking ? @", still asking" : @""]];
+    [mixed enumerateObjectsUsingBlock:^(NSDictionary *card, NSUInteger index, BOOL *stop) {
+        NSString *feed = [brought indexOfObjectIdenticalTo:card] != NSNotFound ? @"Following" : @"For You";
+        [lines addObject:[NSString stringWithFormat:@"  %lu. %@ \u00b7 %@", (unsigned long)index + 1, feed,
+                                                    PDTIsAdCard(card) ? @"an ad" : PDTCommunity(card)]];
+    }];
     static dispatch_once_t once;
     dispatch_once(&once, ^{ gPages = [NSMutableArray array]; });
     @synchronized (gPages) {
-        if (gPages.count < 20) [gPages addObject:line];
+        if (gPages.count < kPDTMostLines) [gPages addObjectsFromArray:lines];
     }
 }
 #endif

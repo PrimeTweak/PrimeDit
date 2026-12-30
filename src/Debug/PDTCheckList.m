@@ -89,6 +89,7 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
         NSString *threadLine =
                 @"_TtC63Components_CommentTreeItem_CommentTreeItemPresentation_Internal30CommentTreeItemVerticalDivider";
         NSString *prompts = @"_TtC47Notifications_NotificationsPrompting_ObjCBridge36PushNotificationPromptingManagerObjC";
+        NSString *asks = @"_TtC45Notifications_NotificationsPrompting_Internal36PushNotificationPromptingManagerImpl";
         NSString *home = @"_TtC9Home_Impl24HomeScreenViewController";
         options = @[
             PDTOption(PDTCompatHomeTabs, @"Feed", @"Home tabs", @[ @"PDTHomeFeed.m", @"PDTExperiments.m" ],
@@ -145,6 +146,7 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
                       @"Kept a pop-up away %@",
                       PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No pop-up came up"),
                       @[ @[ prompts, @"showUpvotePromptIfNeeded", @"m" ],
+                         @[ asks, @"", @"k" ],
                          @[ @"_TtC14RedditTooltips11TooltipView", @"", @"k" ],
                          @[ @"_TtC19Premium_UI_Internal41AnswersPremiumPurchasePopupViewController", @"", @"k" ],
                          @[ @"_TtC30AnonymousBrowsing_IncognitoNUX24IncognitoNUXTutorialView", @"", @"k" ] ]),
@@ -178,7 +180,7 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
                       @[ @[ tabBar, @"setTabBarMinimizeBehavior:", @"m" ] ]),
             PDTOption(PDTCompatKeepHomeFeed, @"Refresh", @"Remember Home position", @[ @"PDTRefresh.x" ],
                       @"Kept Home in place %@",
-                      PDTByScreen(@[ PDTScreenReturn ], @"Reddit did not reload Home on return"),
+                      PDTByScreen(@[ PDTScreenReturn ], @"Proven by use: come back after a long break"),
                       @[ @[ home, @"refreshActiveFeedWithReason:", @"m" ],
                          @[ @"_TtC20FeedKit_LegacyBridge25BridgedFeedViewController", @"fetchData", @"m" ],
                          @[ @"_TtC12FeedKit_Core17FeedListViewModel", @"", @"k" ] ]),

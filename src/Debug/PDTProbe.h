@@ -9,6 +9,9 @@
 FOUNDATION_EXPORT void PDTProbeIgnoredAnswer(NSString *operation, NSString *body, NSData *data);
 FOUNDATION_EXPORT void PDTProbeAnswer(NSString *operation);
 
+// How long Reddit is away, on this account, before it reloads its feeds.
+FOUNDATION_EXPORT NSTimeInterval PDTProbeReloadDelay(void);
+
 // Writes down the tabs Home's bar shows in that window.
 FOUNDATION_EXPORT void PDTProbeNoteHome(UIWindow *window);
 
