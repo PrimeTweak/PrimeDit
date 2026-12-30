@@ -332,6 +332,7 @@ static void PDTShowSplitBadges(void) {
 // Called by the network filter with BadgeCountsV2's data.badgeIndicators.
 void PDTApplySplitTabBadges(id indicators) {
     if (![indicators isKindOfClass:NSDictionary.class]) return;
+    PDTCOMPAT_REACHED(PDTCompatChatTab, @"tab counts");
 #if PRIMEDIT_DEBUG
     // The split tabs read both counts; Reddit names the ones it sends.
     NSArray *sent = [[(NSDictionary *)indicators allKeys] sortedArrayUsingSelector:@selector(compare:)];
@@ -414,7 +415,7 @@ static NSArray *PDTInstallChatTabs(NSArray *tabs) {
     NSMutableArray *result = [tabs mutableCopy];
     result[inboxIndex] = fakeInbox;
     [result insertObject:fakeChat atIndex:inboxIndex + 1];
-    PDTCOMPAT_ACTED(PDTCompatChatTab, @"Inbox split into Inbox and Chat");
+    PDTCOMPAT_ACTED_ON(PDTCompatChatTab, @"tab bar", @"Inbox split into Inbox and Chat");
     return result;
 }
 
@@ -428,7 +429,7 @@ UIViewController *PDTSplitTab(NSInteger tag) {
 static void PDTCompatInboxReady(NSArray *tabs) {
     for (UIViewController *tab in tabs)
         if (PDTIsInboxTabRoot(tab)) {
-            PDTCOMPAT_READY(PDTCompatChatTab);
+            PDTCOMPAT_READY_ON(PDTCompatChatTab, @"tab bar");
             return;
         }
 }
@@ -1023,6 +1024,7 @@ static void PDTTabsPrefsChanged(CFNotificationCenterRef center, void *observer, 
 
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
+    PDTCOMPAT_REACHED(PDTCompatChatTab, @"Inbox screen");
     PDTApplyInboxHeader(self);
     PDTCOMPAT_VERIFY_INBOX_HEADER(self);
 }

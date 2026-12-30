@@ -59,7 +59,8 @@ FOUNDATION_EXPORT void PDTCompatPass(PDTCompatOption option);
 // The places an option acts in when it has several, as the report names them; empty otherwise.
 FOUNDATION_EXPORT NSArray<NSString *> *PDTCompatPaths(PDTCompatOption option);
 FOUNDATION_EXPORT NSString *PDTCompatPathProof(PDTCompatOption option, NSString *path);
-// The option acted or was ready in one of its places; other places are ignored.
+// Reddit came through one of these places, whatever the option says. It never proves
+// the option; a place that is not in the list is ignored.
 FOUNDATION_EXPORT void PDTCompatNotePath(PDTCompatOption option, NSString *path);
 
 // One line of the Record activity log.
@@ -114,6 +115,7 @@ FOUNDATION_EXPORT NSString *PDTCompatLeftMenuSeen(void);
         PDTCompatNotePath((option), (path)); \
         PDTCompatNote((option), NO);         \
     } while (0)
+#define PDTCOMPAT_REACHED(option, path) PDTCompatNotePath((option), (path))
 #define PDTCOMPAT_FAIL(option, ...) PDTCompatFail((option), [NSString stringWithFormat:__VA_ARGS__])
 #define PDTCOMPAT_PASS(option) PDTCompatPass(option)
 #define PDTCOMPAT_RESPONSE(operation) PDTCompatRecordResponse(operation)
@@ -131,6 +133,9 @@ FOUNDATION_EXPORT NSString *PDTCompatLeftMenuSeen(void);
     } while (0)
 #define PDTCOMPAT_READY_ON(option, path) \
     do {                                 \
+    } while (0)
+#define PDTCOMPAT_REACHED(option, path) \
+    do {                                \
     } while (0)
 #define PDTCOMPAT_FAIL(option, ...) \
     do {                            \

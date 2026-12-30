@@ -33,12 +33,22 @@ static PDTCompatOption PDTCompatOptionForCollapseKey(const void *key) {
     return PDTCompatNags;
 }
 
+// The place a pop-up or a nudge counts for, from its class; nil for a class of its own.
+static NSString *PDTCompatNagPath(const char *name) {
+    if (strstr(name, "AnswersPremiumPurchase")) return @"Answers offer";
+    if (strstr(name, "IncognitoNUX")) return @"incognito tip";
+    if (strstr(name, "RedditTooltips")) return @"tooltips";
+    if (strstr(name, "ContributionKickstarting") || strstr(name, "NudgeToCrosspost") || strstr(name, "RedditProUpsell"))
+        return @"nudges";
+    return nil;
+}
+
 // The place a collapsed view counts for, for the options that act in several.
 static NSString *PDTCompatPathForCollapseKey(const void *key, UIView *view) {
     if (key == &kPDTAdSlotStateKey) return @"ad slots";
     if (key == &kPDTSummaryStateKey) return @"summaries";
     if (key == &kPDTAskStateKey) return @"search";
-    return strstr(object_getClassName(view), "IncognitoNUX") ? @"incognito tip" : nil;
+    return PDTCompatNagPath(object_getClassName(view));
 }
 #endif
 
@@ -355,9 +365,10 @@ static BOOL PDTShouldSuppressNagController(UIViewController *vc) {
 }
 
 #if PRIMEDIT_DEBUG
-// The place a blocked controller counts for, for the pop-ups that have one.
+// The place a blocked controller counts for: a pop-up of its own, or a notification prompt.
 static NSString *PDTCompatPathForController(UIViewController *vc) {
-    return strstr(object_getClassName(vc), "AnswersPremiumPurchase") ? @"Answers offer" : nil;
+    if ([vc isKindOfClass:UINavigationController.class]) vc = ((UINavigationController *)vc).topViewController ?: vc;
+    return PDTCompatNagPath(object_getClassName(vc)) ?: @"notification prompts";
 }
 #endif
 
@@ -376,14 +387,14 @@ static void PDTHandlePromptView(UIView *view) {
                 [name containsString:@"Notifications_NotificationsPrompting"]))
         return;
     if (!gHideNags) {
-        PDTCOMPAT_READY(PDTCompatNags);
+        PDTCOMPAT_READY_ON(PDTCompatNags, @"notification prompts");
         return;
     }
     objc_setAssociatedObject(view, &kPDTPromptHandledKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     owner.view.hidden = YES;
     if (owner.presentingViewController) [owner dismissViewControllerAnimated:NO completion:nil];
     view.hidden = YES;
-    PDTCOMPAT_ACTED(PDTCompatNags, @"Notification prompt hidden");
+    PDTCOMPAT_ACTED_ON(PDTCompatNags, @"notification prompts", @"Notification prompt hidden");
 }
 
 #pragma mark - Refresh after a settings change
@@ -525,14 +536,14 @@ NSString *PDTCompatCheckThreadLines(void) {
 
 - (void)addChildViewController:(UIViewController *)child {
     if (gHideNags && PDTIsNotificationPermissionPrompt(child)) {
-        PDTCOMPAT_ACTED(PDTCompatNags, @"Blocked %s", object_getClassName(child));
+        PDTCOMPAT_ACTED_ON(PDTCompatNags, PDTCompatPathForController(child), @"Blocked %s", object_getClassName(child));
         return;
     }
     %orig;
     if (gHideNags && ![child isKindOfClass:UINavigationController.class] &&
             PDTShouldSuppressNagController(child)) {
         child.view.hidden = YES;
-        PDTCOMPAT_ACTED(PDTCompatNags, @"Hid %s", object_getClassName(child));
+        PDTCOMPAT_ACTED_ON(PDTCompatNags, PDTCompatPathForController(child), @"Hid %s", object_getClassName(child));
         if (!gHiddenNagChildViews) gHiddenNagChildViews = [NSHashTable weakObjectsHashTable];
         [gHiddenNagChildViews addObject:child.view];
     }
@@ -542,7 +553,7 @@ NSString *PDTCompatCheckThreadLines(void) {
 %hook UIWindow
 - (void)setRootViewController:(UIViewController *)root {
     if (gHideNags && PDTIsNotificationPermissionPrompt(root)) {
-        PDTCOMPAT_ACTED(PDTCompatNags, @"Blocked %s", object_getClassName(root));
+        PDTCOMPAT_ACTED_ON(PDTCompatNags, PDTCompatPathForController(root), @"Blocked %s", object_getClassName(root));
         return;
     }
     %orig;
@@ -553,10 +564,10 @@ NSString *PDTCompatCheckThreadLines(void) {
 %hook PushNotificationPromptingManagerObjC
 - (void)showUpvotePromptIfNeeded {
     if (gHideNags) {
-        PDTCOMPAT_ACTED(PDTCompatNags, @"Upvote notification prompt skipped");
+        PDTCOMPAT_ACTED_ON(PDTCompatNags, @"upvote prompt", @"Upvote notification prompt skipped");
         return;
     }
-    PDTCOMPAT_READY(PDTCompatNags);
+    PDTCOMPAT_READY_ON(PDTCompatNags, @"upvote prompt");
     %orig;
 }
 %end

@@ -68,7 +68,16 @@ NSArray<NSString *> *PDTCompatPaths(PDTCompatOption option) {
         case PDTCompatPromoted: return @[ @"feed", @"post page", @"ad slots" ];
         case PDTCompatAIAnswers: return @[ @"feed", @"post page", @"summaries", @"search" ];
         case PDTCompatAwards: return @[ @"posts", @"comments", @"models" ];
-        case PDTCompatNags: return @[ @"Answers offer", @"incognito tip" ];
+        case PDTCompatCounts: return @[ @"posts", @"comments", @"action cells", @"models" ];
+        case PDTCompatAutoMod: return @[ @"comments", @"models" ];
+        case PDTCompatKeywords:
+        case PDTCompatSubreddits:
+        case PDTCompatMutedUsers: return @[ @"feed", @"post page" ];
+        case PDTCompatNags:
+            return @[ @"notification prompts", @"upvote prompt", @"tooltips", @"nudges", @"Answers offer",
+                      @"incognito tip" ];
+        case PDTCompatChatTab: return @[ @"tab bar", @"tab counts", @"Inbox screen" ];
+        case PDTCompatKeepHomeFeed: return @[ @"Home screen", @"feeds" ];
         case PDTCompatShopping: return @[ @"feed", @"post page" ];
         case PDTCompatGameCards: return @[ @"feed", @"drawer" ];
         default: return @[];

@@ -245,8 +245,9 @@ static BOOL PDTShouldHoldRefresh(id receiver, SEL sel, id argument, PDTRefreshHo
     if (kind == PDTRefreshHookKeepFeed) {
 #if PRIMEDIT_DEBUG
         BOOL held = gKeepHomeFeed && PDTHomeJustReturned() && !PDTIsUserPull(receiver);
-        PDTHomeEvent([NSString stringWithFormat:@"%@ %s%@", NSStringFromClass([receiver class]), sel_getName(sel),
-                                                held ? @" (held)" : @""]);
+        NSString *name = NSStringFromClass([receiver class]);
+        PDTHomeEvent([NSString stringWithFormat:@"%@ %s%@", name, sel_getName(sel), held ? @" (held)" : @""]);
+        PDTCOMPAT_REACHED(PDTCompatKeepHomeFeed, [name containsString:@"HomeScreen"] ? @"Home screen" : @"feeds");
 #endif
         if (!PDTHomeJustReturned() || PDTIsUserPull(receiver)) return NO;
         if (!gKeepHomeFeed) {

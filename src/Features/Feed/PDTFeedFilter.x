@@ -364,6 +364,7 @@ static void PDTWalkJSON(id value, PrimeDitPrefs prefs, BOOL homeFeed, NSString *
 
 // Awards on one post or comment: the list and the award button. Proven only where there were some.
 static void PDTApplyAwards(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString *path) {
+    PDTCOMPAT_REACHED(PDTCompatAwards, path);
     id awardings = node[@"awardings"];
     BOOL some = ([awardings isKindOfClass:NSArray.class] && [(NSArray *)awardings count] > 0) ||
                 PDTDictTruthy(node[@"isGildable"]);
@@ -385,6 +386,7 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString 
 
     if ([typeName isEqualToString:@"SubredditPost"]) {
         PDTApplyAwards(node, prefs, @"posts");
+        PDTCOMPAT_REACHED(PDTCompatCounts, @"posts");
         if (prefs.scores) {
             node[@"isScoreHidden"] = @YES;
             PDTCOMPAT_ACTED(PDTCompatCounts, @"%@", typeName);
@@ -395,6 +397,8 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString 
     }
     else if ([typeName isEqualToString:@"Comment"]) {
         PDTApplyAwards(node, prefs, @"comments");
+        PDTCOMPAT_REACHED(PDTCompatCounts, @"comments");
+        PDTCOMPAT_REACHED(PDTCompatAutoMod, @"comments");
         if (prefs.scores) {
             node[@"isScoreHidden"] = @YES;
             PDTCOMPAT_ACTED(PDTCompatCounts, @"%@", typeName);
@@ -447,6 +451,7 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString 
             for (NSMutableDictionary *cell in cells) {
                 if (![cell isKindOfClass:NSMutableDictionary.class]) continue;
                 if (![cell[@"__typename"] isEqualToString:@"ActionCell"]) continue;
+                PDTCOMPAT_REACHED(PDTCompatCounts, @"action cells");
                 if (prefs.scores) {
                     cell[@"isScoreHidden"] = @YES;
                     PDTCOMPAT_ACTED(PDTCompatCounts, @"ActionCell");
@@ -603,7 +608,8 @@ static void PDTCompatInspectFeedCards(id edges, PrimeDitPrefs all, BOOL homeFeed
 }
 
 // An item left in a list that an option on should have removed is a failure; one
-// that an option off would have removed proves that option ready.
+// that an option off would have removed proves that option ready. Shopping leaves the
+// product pages, which have no place, whole: what they hold proves nothing.
 static void PDTCompatInspectJSON(id value, PrimeDitPrefs prefs, PrimeDitPrefs all, BOOL homeFeed, NSString *place,
                                  int depth) {
     if (depth > 48) return;
@@ -613,7 +619,7 @@ static void PDTCompatInspectJSON(id value, PrimeDitPrefs prefs, PrimeDitPrefs al
                 PDTCompatOption match = PDTSubtreeDropReason(child, all, homeFeed, 0);
                 if (match != PDTCompatOptionNone && PDTPrefsHave(prefs, match))
                     PDTCOMPAT_FAIL(match, @"An item it should remove reached the app (%@)", PDTCompatItemType(child));
-                else if (match != PDTCompatOptionNone)
+                else if (match != PDTCompatOptionNone && (place || match != PDTCompatShopping))
                     PDTCOMPAT_READY_ON(match, place);
             }
             PDTCompatInspectJSON(child, prefs, all, homeFeed, place, depth + 1);
@@ -628,11 +634,43 @@ static void PDTCompatInspectJSON(id value, PrimeDitPrefs prefs, PrimeDitPrefs al
     for (id child in node.allValues) PDTCompatInspectJSON(child, prefs, all, homeFeed, place, depth + 1);
 }
 
-#define PDTCOMPAT_INSPECT(json, prefs, homeFeed, place) \
-    PDTCompatInspectJSON((json), (prefs), PDTAllRemoving(), (homeFeed), (place), 0)
+// Whether an answer carries what the filters read: a post, a comment, an ad, a group of
+// cells or a feed card.
+static BOOL PDTCompatHoldsCards(id value, int depth) {
+    if (depth > 48) return NO;
+    if ([value isKindOfClass:NSArray.class]) {
+        for (id child in (NSArray *)value)
+            if (PDTCompatHoldsCards(child, depth + 1)) return YES;
+        return NO;
+    }
+    if (![value isKindOfClass:NSDictionary.class]) return NO;
+    NSString *type = ((NSDictionary *)value)[@"__typename"];
+    if ([type isKindOfClass:NSString.class])
+        for (NSString *end in @[ @"Post", @"Comment", @"CellGroup", @"FeedUnit" ])
+            if ([type hasSuffix:end]) return YES;
+    for (id child in ((NSDictionary *)value).allValues)
+        if (PDTCompatHoldsCards(child, depth + 1)) return YES;
+    return NO;
+}
+
+// Every filter reads every answer: its place is seen for each option that acts there, on
+// or off. A product page is no such place.
+static void PDTCompatInspectAnswer(NSString *operation, id json, PrimeDitPrefs prefs, BOOL homeFeed, NSString *place) {
+    if (PDTIsShoppingPage(operation)) place = nil;
+    if ([place isEqualToString:@"drawer"] || (place && PDTCompatHoldsCards(json, 0))) {
+        for (NSNumber *option in @[ @(PDTCompatPromoted), @(PDTCompatAIAnswers), @(PDTCompatShopping),
+                                    @(PDTCompatGameCards), @(PDTCompatKeywords), @(PDTCompatSubreddits),
+                                    @(PDTCompatMutedUsers) ])
+            PDTCOMPAT_REACHED(option.integerValue, place);
+    }
+    PDTCompatInspectJSON(json, prefs, PDTAllRemoving(), homeFeed, place, 0);
+}
+
+#define PDTCOMPAT_INSPECT(operation, json, prefs, homeFeed, place) \
+    PDTCompatInspectAnswer((operation), (json), (prefs), (homeFeed), (place))
 #else
-#define PDTCOMPAT_INSPECT(json, prefs, homeFeed, place) \
-    do {                                         \
+#define PDTCOMPAT_INSPECT(operation, json, prefs, homeFeed, place) \
+    do {                                                    \
     } while (0)
 #endif
 
@@ -809,7 +847,7 @@ static void PDTCompatInspectJSON(id value, PrimeDitPrefs prefs, PrimeDitPrefs al
 
                 if (PDTAnyDropEnabled(prefs))
                         PDTWalkJSON(json, prefs, homeFeed, place, 0);
-                PDTCOMPAT_INSPECT(json, prefs, homeFeed, place);
+                PDTCOMPAT_INSPECT(operationName, json, prefs, homeFeed, place);
 
                 NSData *modifiedData = [NSJSONSerialization dataWithJSONObject:json options:0 error:nil];
                 completionHandler(modifiedData ?: data, response, error);

@@ -301,7 +301,8 @@ static NSString *PDTTimes(NSUInteger count) {
     return count == 1 ? @"once" : [NSString stringWithFormat:@"%lu times", (unsigned long)count];
 }
 
-// "paths 2/3, not seen yet: ad slots" for an option that acts in several places.
+// "paths 2/3, not seen yet: ad slots" for an option that acts in several places; a
+// place is seen as soon as Reddit comes through it.
 static NSString *PDTPathsNote(NSDictionary *option) {
     NSArray<NSString *> *paths = option[@"paths"];
     if (!paths.count) return nil;
@@ -315,14 +316,17 @@ static NSString *PDTPathsNote(NSDictionary *option) {
     return [note stringByAppendingFormat:@", not seen yet: %@", [missing componentsJoinedByString:@", "]];
 }
 
+static NSString *PDTWith(NSString *text, NSString *more) {
+    if (!text.length || !more.length) return text.length ? text : more;
+    return [NSString stringWithFormat:@"%@ \u00b7 %@", text, more];
+}
+
 static NSString *PDTEvidence(NSDictionary *option) {
     NSUInteger acted = PDTProofCount(PDTProofActed, option[@"proofs"]);
     NSUInteger ready = PDTProofCount(PDTProofReady, option[@"proofs"]);
     NSMutableArray<NSString *> *parts = [NSMutableArray array];
     if (acted > 0) [parts addObject:[option[@"done"] stringByReplacingOccurrencesOfString:@"%@" withString:PDTTimes(acted)]];
     if (ready > 0) [parts addObject:[@"while off, had something to change " stringByAppendingString:PDTTimes(ready)]];
-    NSString *paths = PDTPathsNote(option);
-    if (paths) [parts addObject:paths];
     return [parts componentsJoinedByString:@", "];
 }
 
@@ -397,7 +401,8 @@ NSArray<PDTCheckResult *> *PDTCheckResults(void) {
         result.section = option[@"section"];
         result.title = option[@"title"];
         result.state = PDTState([option[@"option"] integerValue]);
-        result.evidence = PDTEvidence(option);
+        NSString *paths = PDTPathsNote(option);
+        result.evidence = PDTWith(PDTEvidence(option), paths);
 
         NSArray<NSString *> *missing = PDTMissingRequirements(option[@"needs"]);
         NSString *failure = PDTProofFailure(option[@"proofs"]);
@@ -412,6 +417,11 @@ NSArray<PDTCheckResult *> *PDTCheckResults(void) {
         } else {
             result.verdict = PDTVerdictNotTested;
             result.detail = PDTReasonNotTested(option);
+            // The page shows the places seen so far; none at all is only for the copied report.
+            if (paths && ![paths hasPrefix:@"paths 0/"]) {
+                result.detail = PDTWith(result.detail, paths);
+                result.evidence = nil;
+            }
         }
         [results addObject:result];
     }

@@ -9,6 +9,7 @@
 
 %hook Post
 - (NSArray *)awardingTotals {
+    PDTCOMPAT_REACHED(PDTCompatAwards, @"models");
     NSArray *awards = %orig;
     BOOL some = [awards isKindOfClass:NSArray.class] && awards.count > 0;
     if (!globalPrefs.awards) {
@@ -25,6 +26,7 @@
     return globalPrefs.awards ? NO : %orig;
 }
 - (BOOL)isScoreHidden {
+    PDTCOMPAT_REACHED(PDTCompatCounts, @"models");
     if (globalPrefs.scores) {
         PDTCOMPAT_ACTED(PDTCompatCounts, @"Post score");
         return YES;
@@ -36,6 +38,7 @@
 
 %hook Comment
 - (NSArray *)awardingTotals {
+    PDTCOMPAT_REACHED(PDTCompatAwards, @"models");
     NSArray *awards = %orig;
     BOOL some = [awards isKindOfClass:NSArray.class] && awards.count > 0;
     if (!globalPrefs.awards) {
@@ -52,6 +55,7 @@
     return globalPrefs.awards ? NO : %orig;
 }
 - (BOOL)isScoreHidden {
+    PDTCOMPAT_REACHED(PDTCompatCounts, @"models");
     if (globalPrefs.scores) {
         PDTCOMPAT_ACTED(PDTCompatCounts, @"Comment score");
         return YES;
