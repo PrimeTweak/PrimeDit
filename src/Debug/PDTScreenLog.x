@@ -19,7 +19,8 @@ static void PDTLogView(UIView *view, NSInteger depth, NSInteger *count) {
     } else if ([view isKindOfClass:UIButton.class]) {
         text = [NSString stringWithFormat:@"  \"%@\"", [(UIButton *)view titleForState:UIControlStateNormal] ?: @""];
     }
-    if (view.accessibilityLabel.length > 0) text = [text stringByAppendingFormat:@"  a11y=\"%@\"", view.accessibilityLabel];
+    if (view.accessibilityLabel.length > 0)
+        text = [text stringByAppendingFormat:@"  a11y=\"%@\"", view.accessibilityLabel];
 
     CGRect frame = view.frame;
     PDTCompatLog(@"%@%@ (%.0f,%.0f %.0fx%.0f)%@%@",

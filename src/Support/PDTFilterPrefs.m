@@ -1,37 +1,37 @@
 #import "PDTFilterPrefs.h"
 #import "PDTPreferences.h"
 
-PrimeDitPrefs globalPrefs;
+PrimeDitPrefs gFilterPrefs;
 
-static void loadPreferences() {
+static void PDTLoadFilterPrefs(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    globalPrefs.promoted = PDTPrefBool(kPrimeDitPromoted, YES);
-    globalPrefs.recommended = [defaults boolForKey:kPrimeDitRecommended];
-    globalPrefs.nsfw = [defaults boolForKey:kPrimeDitNSFW];
-    globalPrefs.awards = [defaults boolForKey:kPrimeDitAwards];
-    globalPrefs.scores = [defaults boolForKey:kPrimeDitScores];
-    globalPrefs.automod = [defaults boolForKey:kPrimeDitAutoCollapseAutoMod];
-    globalPrefs.recommendationCarousels = [defaults boolForKey:kPrimeDitRecommendationCarousels];
-    globalPrefs.extraFeedCards = [defaults boolForKey:kPrimeDitExtraFeedCards];
-    globalPrefs.aiBoxes = [defaults boolForKey:kPrimeDitAIBoxes];
-    globalPrefs.shopping = [defaults boolForKey:kPrimeDitShopping];
-    globalPrefs.gameCards = [defaults boolForKey:kPrimeDitGameCards];
-    globalPrefs.spoilers = [defaults boolForKey:kPrimeDitSpoilers];
-    globalPrefs.hideVisitedPosts = [defaults boolForKey:kPrimeDitHideVisitedPosts];
-    globalPrefs.removedComments = [defaults boolForKey:kPrimeDitRemovedComments];
-    globalPrefs.keywordsEnabled = [defaults boolForKey:kPrimeDitKeywordsEnabled];
-    globalPrefs.subredditsEnabled = [defaults boolForKey:kPrimeDitSubredditsEnabled];
-    globalPrefs.mutedUsers = [defaults boolForKey:kPrimeDitMutedUsersEnabled];
+    gFilterPrefs.promoted = PDTPrefBool(kPrimeDitPromoted, YES);
+    gFilterPrefs.recommended = [defaults boolForKey:kPrimeDitRecommended];
+    gFilterPrefs.nsfw = [defaults boolForKey:kPrimeDitNSFW];
+    gFilterPrefs.awards = [defaults boolForKey:kPrimeDitAwards];
+    gFilterPrefs.scores = [defaults boolForKey:kPrimeDitScores];
+    gFilterPrefs.automod = [defaults boolForKey:kPrimeDitAutoCollapseAutoMod];
+    gFilterPrefs.recommendationCarousels = [defaults boolForKey:kPrimeDitRecommendationCarousels];
+    gFilterPrefs.extraFeedCards = [defaults boolForKey:kPrimeDitExtraFeedCards];
+    gFilterPrefs.aiBoxes = [defaults boolForKey:kPrimeDitAIBoxes];
+    gFilterPrefs.shopping = [defaults boolForKey:kPrimeDitShopping];
+    gFilterPrefs.gameCards = [defaults boolForKey:kPrimeDitGameCards];
+    gFilterPrefs.spoilers = [defaults boolForKey:kPrimeDitSpoilers];
+    gFilterPrefs.hideVisitedPosts = [defaults boolForKey:kPrimeDitHideVisitedPosts];
+    gFilterPrefs.removedComments = [defaults boolForKey:kPrimeDitRemovedComments];
+    gFilterPrefs.keywordsEnabled = [defaults boolForKey:kPrimeDitKeywordsEnabled];
+    gFilterPrefs.subredditsEnabled = [defaults boolForKey:kPrimeDitSubredditsEnabled];
+    gFilterPrefs.mutedUsers = [defaults boolForKey:kPrimeDitMutedUsersEnabled];
 }
 
-static void prefsNotificationCallback(CFNotificationCenterRef center, void *observer, CFStringRef name,
-                                      const void *object, CFDictionaryRef userInfo) {
-    loadPreferences();
+static void PDTFilterPrefsChanged(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                                  const void *object, CFDictionaryRef userInfo) {
+    PDTLoadFilterPrefs();
 }
 
 void PDTStartFilterPrefs(void) {
-    loadPreferences();
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, prefsNotificationCallback,
+    PDTLoadFilterPrefs();
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PDTFilterPrefsChanged,
                                     CFSTR(kPrimeDitPrefsNotification), NULL,
                                     CFNotificationSuspensionBehaviorCoalesce);
 }

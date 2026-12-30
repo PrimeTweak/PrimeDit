@@ -23,7 +23,6 @@ static char kPDTSummaryStateKey;
 static char kPDTAskStateKey;
 static char kPDTNagStateKey;
 static char kPDTThreadLineStateKey;
-static char kPDTPromptHandledKey;
 static char kPDTInterfaceObserver;
 
 #if PRIMEDIT_DEBUG
@@ -86,10 +85,9 @@ enum {
     kPDTFlagComputed = 1 << 0,
     kPDTFlagAdSlot = 1 << 1,
     kPDTFlagThreadLine = 1 << 2,
-    kPDTFlagPromptView = 1 << 3,
-    kPDTFlagSummary = 1 << 4,
-    kPDTFlagNag = 1 << 5,
-    kPDTFlagAskButton = 1 << 6,
+    kPDTFlagSummary = 1 << 3,
+    kPDTFlagNag = 1 << 4,
+    kPDTFlagAskButton = 1 << 5,
 };
 
 // Per-class flags, computed once; only called on the main thread.
@@ -104,10 +102,7 @@ static NSUInteger PDTClassFlags(Class cls) {
     if (n) {
         if (strstr(n, "HiddenAdPostReplacementSliceView") || strstr(n, "AdFeedBlankUnitSliceView"))
             flags |= kPDTFlagAdSlot;
-        if (strstr(n, "VerticalDivider") || strstr(n, "ThreadLine")) flags |= kPDTFlagThreadLine;
-        if (strstr(n, "Notifications_NotificationsPrompting") &&
-                (strstr(n, "RequestPermission") || strstr(n, "PrePrompt")))
-            flags |= kPDTFlagPromptView;
+        if (strstr(n, "VerticalDivider")) flags |= kPDTFlagThreadLine;
         if (strstr(n, "ConversationSummarySliceView")) flags |= kPDTFlagSummary;
         if (strstr(n, "SearchBarAskAnswersButton")) flags |= kPDTFlagAskButton;
         if (PDTCstringLooksLikeNag(n)) flags |= kPDTFlagNag;
@@ -321,20 +316,10 @@ static void PDTApplyThreadLine(UIView *view) {
 
 #pragma mark - Notification prompts and nag controllers
 
-static BOOL PDTClassNameLooksLikeNotificationPrompt(NSString *name) {
-    if (![name containsString:@"Notifications_NotificationsPrompting"]) return NO;
-    for (NSString *needle in @[ @"RequestPermission", @"PrePrompt", @"PromptPresenter", @"FiveSessions",
-                                @"RePrompt", @"ReEnablement", @"InitialPush" ])
-        if ([name containsString:needle]) return YES;
-    return NO;
-}
-
 static BOOL PDTStringLooksLikeNotificationPrompt(NSString *text) {
     if (![text isKindOfClass:NSString.class] || text.length == 0) return NO;
     NSString *lower = text.lowercaseString;
-    for (NSString *needle in @[ @"turn on notification", @"allow reddit notification",
-                                @"enable push notification", @"be the first to know",
-                                @"get what you need, in a tap", @"stay up to date" ])
+    for (NSString *needle in @[ @"turn on notification", @"allow reddit notification" ])
         if ([lower containsString:needle]) return YES;
     return NO;
 }
@@ -343,7 +328,7 @@ static BOOL PDTIsNotificationPermissionPrompt(UIViewController *vc) {
     if (!vc) return NO;
     if ([vc isKindOfClass:UINavigationController.class])
         return PDTIsNotificationPermissionPrompt(((UINavigationController *)vc).topViewController);
-    if (PDTClassNameLooksLikeNotificationPrompt(NSStringFromClass(vc.class))) return YES;
+    if ([NSStringFromClass(vc.class) containsString:@"NotificationsPrompting_Internal.RequestPermission"]) return YES;
     if ([vc isKindOfClass:UIAlertController.class]) {
         UIAlertController *alert = (UIAlertController *)vc;
         return PDTStringLooksLikeNotificationPrompt(alert.title) ||
@@ -372,31 +357,6 @@ static NSString *PDTCompatPathForController(UIViewController *vc) {
     return PDTCompatNagPath(object_getClassName(vc)) ?: @"notification prompts";
 }
 #endif
-
-static UIViewController *PDTOwningViewController(UIView *view) {
-    for (UIResponder *r = view.nextResponder; r; r = r.nextResponder)
-        if ([r isKindOfClass:UIViewController.class]) return (UIViewController *)r;
-    return nil;
-}
-
-static void PDTHandlePromptView(UIView *view) {
-    if (objc_getAssociatedObject(view, &kPDTPromptHandledKey)) return;
-    UIViewController *owner = PDTOwningViewController(view);
-    NSString *name = owner ? NSStringFromClass(owner.class) : @"";
-    if (!(PDTIsNotificationPermissionPrompt(owner) ||
-                [name containsString:@"RPLBottomSheetPanModalWrapperViewController"] ||
-                [name containsString:@"Notifications_NotificationsPrompting"]))
-        return;
-    if (!gHideNags) {
-        PDTCOMPAT_READY_ON(PDTCompatNags, @"notification prompts");
-        return;
-    }
-    objc_setAssociatedObject(view, &kPDTPromptHandledKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    owner.view.hidden = YES;
-    if (owner.presentingViewController) [owner dismissViewControllerAnimated:NO completion:nil];
-    view.hidden = YES;
-    PDTCOMPAT_ACTED_ON(PDTCompatNags, @"notification prompts", @"Notification prompt hidden");
-}
 
 #pragma mark - Refresh after a settings change
 
@@ -508,7 +468,6 @@ NSString *PDTCompatCheckThreadLines(void) {
         PDTSetCollapsed(self, gHidePromoted, &kPDTAdSlotStateKey, NO);
     }
     if (flags & kPDTFlagThreadLine) PDTApplyThreadLine(self);
-    if (flags & kPDTFlagPromptView) PDTHandlePromptView(self);
     if (flags & kPDTFlagSummary) {
         if (!gHideAIBoxes) PDTCOMPAT_READY_ON(PDTCompatAIAnswers, @"summaries");
         PDTSetCollapsed(self, gHideAIBoxes, &kPDTSummaryStateKey, YES);
@@ -561,23 +520,26 @@ NSString *PDTCompatCheckThreadLines(void) {
 }
 %end
 
-// Reddit 2026.50 asks for its notification prompts through one Swift method, with what led to
-// it: a post, a comment, a follow, an upvote or a chat. The prompts of its settings and of its
-// launch come the same way and stay.
+// Reddit 2026.50 can ask for its notification prompts through one Swift method, with what led to
+// it: a post, a comment, a follow, an upvote, a chat, a community joined or a fifth visit. The
+// prompts of its settings and of its launch come the same way and stay.
 typedef __attribute__((swiftcall)) void (*PDTPromptMethod)(uint64_t reason, uint64_t detail, uint64_t kind,
                                                            const void *type, const void *table,
                                                            __attribute__((swift_context)) void *manager);
 static PDTPromptMethod orig_askForNotifications;
 static const uint8_t kPDTPlainReason = 2;
-static const uint64_t kPDTUpvoteReason = 4;
 static const uint64_t kPDTLastActionReason = 6;
+#if PRIMEDIT_DEBUG
+static const uint64_t kPDTUpvoteReason = 4;
+#endif
 
 static __attribute__((swiftcall)) void PDTAskForNotifications(uint64_t reason, uint64_t detail, uint64_t kind,
                                                               const void *type, const void *table,
                                                               __attribute__((swift_context)) void *manager) {
-    if ((uint8_t)kind == kPDTPlainReason && reason <= kPDTLastActionReason) {
+    BOOL plain = (uint8_t)kind == kPDTPlainReason;
+    if (!plain || reason <= kPDTLastActionReason) {
 #if PRIMEDIT_DEBUG
-        NSString *path = reason == kPDTUpvoteReason ? @"upvote prompt" : @"notification prompts";
+        NSString *path = plain && reason == kPDTUpvoteReason ? @"upvote prompt" : @"notification prompts";
         if (!gHideNags) PDTCOMPAT_READY_ON(PDTCompatNags, path);
         if (gHideNags) PDTCOMPAT_ACTED_ON(PDTCompatNags, path, @"Notification prompt skipped");
 #endif
@@ -591,7 +553,7 @@ static void PDTReplacePromptMethod(void) {
             @"_TtC45Notifications_NotificationsPrompting_Internal36PushNotificationPromptingManagerImpl");
     const void **table = PDTProtocolTable(manager, "PushNotificationPromptingManager");
     if (!PDTReplaceInTable(table, 1, (const void *)PDTAskForNotifications, (const void **)&orig_askForNotifications))
-        PDTCOMPAT_FAIL(PDTCompatNags, @"Reddit's notification prompts were not found");
+        PDTCOMPAT_FAIL(PDTCompatNags, @"Reddit\u2019s notification prompts were not found");
 }
 
 %group PromptBridge
@@ -607,12 +569,37 @@ static void PDTReplacePromptMethod(void) {
 %end
 %end
 
+// A recent date that stays the same, since Reddit counts how often such a date changes.
+static NSDate *PDTLaunchDate(void) {
+    static NSDate *date;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ date = NSDate.date; });
+    return date;
+}
+
+// Whatever leads to a prompt about notifications, Reddit first reads when the last one showed and
+// lets seven days pass. A recent date keeps every one away, however Reddit asks for it.
+static const NSTimeInterval kPDTPromptRest = 7.0 * 24.0 * 3600.0;
+
+static NSDate *PDTLastPrompt(NSDate *shown) {
+    PDTCOMPAT_REACHED(PDTCompatNags, @"prompt dates");
+    BOOL recent = shown && -shown.timeIntervalSinceNow < kPDTPromptRest;
+    return gHideNags && !recent ? PDTLaunchDate() : shown;
+}
+
 // After an upvote Reddit can offer to join the community of the post, until that was turned down
 // three times. It only reads how often that was when an offer is next.
 static const NSInteger kPDTEnoughRefusals = 3;
 
-%group JoinOffer
+%group AskedBefore
 %hook AppSettings
+// The prompts that come before iOS was asked, then those that come after a no.
+- (NSDate *)lastDateNotificationPermissionRePromptShown {
+    return PDTLastPrompt(%orig);
+}
+- (NSDate *)getLastDateNotificationPermissionReEnablementPromptShown {
+    return PDTLastPrompt(%orig);
+}
 - (NSInteger)triggeredInviteRejectCount {
     NSInteger refusals = %orig;
     if (refusals >= kPDTEnoughRefusals) return refusals;
@@ -626,6 +613,25 @@ static const NSInteger kPDTEnoughRefusals = 3;
 %end
 %end
 
+// Inbox can ask to turn notifications on, in a banner that rests for up to 14 days once dismissed.
+// It only reads when that last happened when the banner is next.
+static const NSTimeInterval kPDTLongestRest = 14.0 * 24.0 * 3600.0;
+
+%group InboxBanner
+%hook AccountSettings
+- (NSDate *)inboxPnEnablementBannerLastDismissed {
+    NSDate *dismissed = %orig;
+    BOOL due = !dismissed || -dismissed.timeIntervalSinceNow > kPDTLongestRest;
+    if (!gHideNags) {
+        if (due) PDTCOMPAT_READY_ON(PDTCompatNags, @"Inbox banner");
+        return dismissed;
+    }
+    if (due) PDTCOMPAT_ACTED_ON(PDTCompatNags, @"Inbox banner", @"Inbox notification banner skipped");
+    return PDTLaunchDate();
+}
+%end
+%end
+
 %ctor {
     PDTLoadInterfacePrefs();
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), &kPDTInterfaceObserver,
@@ -635,7 +641,8 @@ static const NSInteger kPDTEnoughRefusals = 3;
     %init(PromptBridge,
                 PushNotificationPromptingManagerObjC = objc_getClass(
                         "_TtC47Notifications_NotificationsPrompting_ObjCBridge36PushNotificationPromptingManagerObjC"));
-    %init(JoinOffer, AppSettings = objc_getClass("_TtC11AppSettings11AppSettings"));
+    %init(AskedBefore, AppSettings = objc_getClass("_TtC11AppSettings11AppSettings"));
+    %init(InboxBanner, AccountSettings = objc_getClass("_TtC15AccountSettings15AccountSettings"));
     // Once Reddit is up, since the table takes a moment to find and no prompt comes that early.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
                    ^{ PDTReplacePromptMethod(); });

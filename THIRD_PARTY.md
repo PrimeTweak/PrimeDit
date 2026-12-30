@@ -69,7 +69,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## fishhook
 
-[fishhook](https://github.com/facebook/fishhook) by Facebook. Used by the sideload fix.
+[fishhook](https://github.com/facebook/fishhook) by Facebook. Used by the sideload fix, Home tabs and Pop-ups & nudges.
 
 ```text
 Copyright (c) 2013, Facebook, Inc.

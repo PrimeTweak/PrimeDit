@@ -14,8 +14,6 @@ void PDTInstallRefreshHooksIfNeeded(void);
 #if PRIMEDIT_DEBUG
 // Closes the Home refresh question the check brought up.
 void PDTDismissHomeRefreshPrompt(void);
-// Home's feed came from the server: from its top, or one more page.
-void PDTCompatHomeFeedAnswered(NSString *operation, BOOL fromTop);
-// What Reddit did after each return to Home, for the copied report.
-NSString *PDTCompatHomeReturnText(void);
+// Reads how long Reddit stays away, on this account, before it reloads its feeds.
+void PDTCompatExperimentsAnswered(NSData *data);
 #endif

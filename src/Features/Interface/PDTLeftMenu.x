@@ -3,28 +3,17 @@
 #import "PDTPreferences.h"
 #import "PDTCompatibility.h"
 
-// Left menu option: hides whole sections of Reddit's community drawer. A section
+// Left menu option (Reddit 2026.50): hides whole sections of Reddit's community drawer. A section
 // is known by its header title, read from Reddit's own header before layout.
 
-// Reddit 2026.50 moved the drawer to another module, with the same methods.
 @interface PDTDrawerHandler : NSObject <UITableViewDelegate>
 @end
 
 @interface PDTDrawerScreen : UIViewController
 @end
 
-static Class PDTDrawerClass(const char *moved, const char *before) {
-    return objc_getClass(moved) ?: objc_getClass(before);
-}
-
 static Class PDTDrawerHandlerClass(void) {
-    static Class handler;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        handler = PDTDrawerClass("_TtC34CommunityDrawer_Rendering_Internal39CommunityDrawerTableViewDelegateHandler",
-                                 "_TtC15CommunityDrawer39CommunityDrawerTableViewDelegateHandler");
-    });
-    return handler;
+    return objc_getClass("_TtC34CommunityDrawer_Rendering_Internal39CommunityDrawerTableViewDelegateHandler");
 }
 
 static NSSet<NSString *> *gHiddenSections;
@@ -135,10 +124,10 @@ static void PDTRecordSections(UITableView *tableView) {
 }
 
 #if PRIMEDIT_DEBUG
-static NSString *gPDCompatLeftMenuText;
+static NSString *gMenuText;
 
 NSString *PDTCompatLeftMenuSeen(void) {
-    return gPDCompatLeftMenuText;
+    return gMenuText;
 }
 
 // Compatibility check: the menu's sections as read, and whether each hidden one takes no room.
@@ -172,8 +161,9 @@ static void PDTCompatVerifyLeftMenu(UITableView *tableView) {
     NSString *text = [@"menu: " stringByAppendingString:parts.count ? [parts componentsJoinedByString:@" \u00b7 "]
                                                                      : @"no section"];
     if (absent.count)
-        text = [text stringByAppendingFormat:@" \u00b7 not in the menu now: %@", [absent componentsJoinedByString:@", "]];
-    gPDCompatLeftMenuText = text;
+        text = [text stringByAppendingFormat:@" \u00b7 not in the menu now: %@",
+                                              [absent componentsJoinedByString:@", "]];
+    gMenuText = text;
 }
 
 // Runs once the menu's content has settled on screen.
@@ -253,8 +243,7 @@ static void PDTCompatVerifyLeftMenuLater(UIViewController *controller) {
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), &kPDTLeftMenuObserver,
                                     PDTLeftMenuPrefsChanged, CFSTR(kPrimeDitPrefsNotification), NULL,
                                     CFNotificationSuspensionBehaviorCoalesce);
-    Class screen = PDTDrawerClass("_TtC34CommunityDrawer_Rendering_Internal29CommunityDrawerViewController",
-                                  "_TtC15CommunityDrawer29CommunityDrawerViewController");
+    Class screen = objc_getClass("_TtC34CommunityDrawer_Rendering_Internal29CommunityDrawerViewController");
     Class handler = PDTDrawerHandlerClass();
     if (handler && screen) %init(LeftMenu, PDTDrawerHandler = handler, PDTDrawerScreen = screen);
 }

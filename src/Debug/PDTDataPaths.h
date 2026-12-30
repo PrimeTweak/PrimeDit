@@ -14,14 +14,10 @@ typedef NS_ENUM(NSInteger, PDTDataShape) {
 #if PRIMEDIT_DEBUG
 
 // Keys of the dictionaries returned by -snapshot.
-extern NSString *const kPDTDataPathOperation;     // NSString, operation name
-extern NSString *const kPDTDataPathExpected;      // NSString, fixed address
-extern NSString *const kPDTDataPathHits;          // NSNumber, times it resolved
-extern NSString *const kPDTDataPathMisses;        // NSNumber, times it missed
-extern NSString *const kPDTDataPathDiscovered;    // NSString, address found after a miss
-extern NSString *const kPDTDataPathLastResolved;  // NSNumber (BOOL), last result
-extern NSString *const kPDTDataPathSeen;          // NSNumber (BOOL), response received
-extern NSString *const kPDTDataPathFailedJSON;    // NSString, response kept when nothing matched
+extern NSString *const kPDTDataPathOperation;   // operation name
+extern NSString *const kPDTDataPathExpected;    // fixed address
+extern NSString *const kPDTDataPathDiscovered;  // address found after a miss
+extern NSString *const kPDTDataPathFailedJSON;  // answer kept when nothing matched
 
 @interface PDTDataPathTracker : NSObject
 
@@ -35,20 +31,17 @@ extern NSString *const kPDTDataPathFailedJSON;    // NSString, response kept whe
                    json:(id)json
                   shape:(PDTDataShape)shape;
 
-// Stats per operation, known operations first. Thread-safe.
+// What is known of each operation, in display order. Thread-safe.
 - (NSArray<NSDictionary *> *)snapshot;
-
-// Clears the counters and the addresses found.
-- (void)reset;
 
 @end
 
 #define PDT_RECORD_DATA_PATH(operationName, path, didResolve, response, dataShape) \
-  [[PDTDataPathTracker shared] recordOperation:(operationName)                      \
-                                  expectedPath:(path)                               \
-                                     resolved:(didResolve)                         \
-                                         json:(response)                           \
-                                        shape:(dataShape)]
+    [[PDTDataPathTracker shared] recordOperation:(operationName)                   \
+                                    expectedPath:(path)                            \
+                                        resolved:(didResolve)                      \
+                                            json:(response)                        \
+                                           shape:(dataShape)]
 
 #else
 

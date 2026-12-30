@@ -4,7 +4,6 @@
 
 #import "PDTCheckList.h"
 #import "PDTCompatibility.h"
-#import "PDTProbe.h"
 #import "PDTProofs.h"
 #import "PDTRefresh.h"
 #import "PDTTabs.h"
@@ -21,12 +20,15 @@ static NSString *const kPDTClosed = @"Reddit closed on this screen, so the check
 static NSString *const kPDTInboxClass = @"_TtC16MainTabBar_Inbox19InboxViewController";
 static NSString *const kPDTDrawerName = @"CommunityDrawerViewController";
 static NSString *const kPDTYouModel = @"_TtC30MainTabBar_ProfileTabItem_Impl29ProfileTabItemViewModelImplV2";
+
 static NSArray<NSString *> *PDTPostAnswers(void) {
     return @[ @"PostInfoById", @"PostInfoByIdComments" ];
 }
+
 static NSArray<NSString *> *PDTPopularAnswers(void) {
     return @[ @"PopularFeedSdui" ];
 }
+
 static const NSTimeInterval kPDTSettle = 0.4;
 static const NSTimeInterval kPDTPoll = 0.25;
 // How long a screen gets to open, then to bring its proofs once it shows. A feed
@@ -462,7 +464,7 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
             [self holdToast];
         } else {
             [self makePill];
-            [self note:@"Reddit's toast was not found, the check shows its own message"];
+            [self note:@"Reddit\u2019s toast was not found, the check shows its own message"];
         }
     }
     _line.text = text;
@@ -528,7 +530,8 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
 
     // As wide as its longest line from the start, so it keeps still between screens.
     CGFloat widest = 0.0;
-    for (NSUInteger index = 0; index < _steps.count; index++) widest = MAX(widest, PDTWidth([self lineAt:index], _line.font));
+    for (NSUInteger index = 0; index < _steps.count; index++)
+        widest = MAX(widest, PDTWidth([self lineAt:index], _line.font));
     [NSLayoutConstraint activateConstraints:@[
         [_message.centerXAnchor constraintEqualToAnchor:gCover.centerXAnchor],
         [_message.topAnchor constraintEqualToAnchor:gCover.safeAreaLayoutGuide.topAnchor constant:8.0],
@@ -621,7 +624,6 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
                 opened(@"Home showed no feed");
                 return;
             }
-            PDTProbeNoteHome(PDTMainWindow());
             [tour page:feed left:kPDTFeedPages wait:kPDTPage then:^{
                 UITabBarController *tabs = PDTTabBar();
                 UIViewController *home = PDTHomeTab();
@@ -646,6 +648,9 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     __weak PDTTour *tour = self;
     __block NSUInteger before = 0;
     __block UIViewController *under = nil;
+    BOOL (^showing)(void) = ^BOOL {
+        return PDTCompatResponseCount(PDTPostAnswers()) > before && PDTTopController() != under;
+    };
     step.open = ^(void (^opened)(NSString *)) {
         [tour goHomeThen:^{
             NSString *permalink = PDTCompatBestPost();
@@ -661,7 +666,7 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
             }
             [tour note:[@"post " stringByAppendingString:permalink]];
             [tour wait:kPDTOpening
-                 until:^BOOL { return PDTCompatResponseCount(PDTPostAnswers()) > before && PDTTopController() != under; }
+                 until:showing
                   then:^(BOOL ready) {
                 if (!ready) {
                     opened(@"The post did not open");
@@ -676,7 +681,7 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
             }];
         }];
     };
-    step.shows = ^BOOL { return PDTCompatResponseCount(PDTPostAnswers()) > before && PDTTopController() != under; };
+    step.shows = showing;
     step.close = ^{ [tour goHome]; };
     return step;
 }
@@ -684,7 +689,9 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
 // The Inbox, then Chat when it has a tab of its own.
 - (PDTTourStep *)inboxStep {
     BOOL split = PDTSplitTab(0) != nil;
-    PDTTourStep *step = [self step:PDTScreenInbox label:split ? @"Inbox and Chat" : @"Inbox" estimate:split ? 6.0 : 4.0];
+    PDTTourStep *step = [self step:PDTScreenInbox
+                             label:split ? @"Inbox and Chat" : @"Inbox"
+                          estimate:split ? 6.0 : 4.0];
     __weak PDTTour *tour = self;
     step.open = ^(void (^opened)(NSString *)) {
         [tour goHomeThen:^{
@@ -727,7 +734,9 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
                 opened(@"This Reddit opens its menu another way");
                 return;
             }
-            [tour wait:kPDTOpening until:^BOOL { return PDTControllerNamed(kPDTDrawerName) != nil; } then:^(BOOL ready) {
+            [tour wait:kPDTOpening
+                 until:^BOOL { return PDTControllerNamed(kPDTDrawerName) != nil; }
+                  then:^(BOOL ready) {
                 [tour after:kPDTSettle do:^{ opened(ready ? nil : @"The menu did not open"); }];
             }];
         }];
@@ -813,7 +822,7 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
         [tour goHomeThen:^{
             pressed = PDTPressYouTab();
             if (!pressed) {
-                opened(@"The You tab's long press was not found");
+                opened(@"The You tab\u2019s long press was not found");
                 return;
             }
             [tour after:2.0 * kPDTSettle do:^{ opened(nil); }];
@@ -899,7 +908,8 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     _generation++;
     PDTProofSetScreen(step.screen, reason ?: @"");
     NSArray<NSString *> *owed = PDTCheckOwed(step.screen);
-    NSString *missed = owed.count == 0 ? @"" : [@" \u00b7 not seen: " stringByAppendingString:[owed componentsJoinedByString:@", "]];
+    NSString *missed = @"";
+    if (owed.count) missed = [@" \u00b7 not seen: " stringByAppendingString:[owed componentsJoinedByString:@", "]];
     [_journal addObject:[NSString stringWithFormat:@"%@ \u00b7 %@ \u00b7 %.1f s%@", step.label, reason ?: @"opened",
                                                    -_started.timeIntervalSinceNow, missed]];
     if (reason != nil) [self note:[@"on screen: " stringByAppendingString:PDTFront()]];
@@ -948,7 +958,9 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     _steps = nil;
     [self hideCover];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:kPDTStepKey];
-    [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self
+                                                  name:UIApplicationDidEnterBackgroundNotification
+                                                object:nil];
 }
 
 - (NSTimeInterval)length:(NSArray<PDTTourStep *> *)steps {
@@ -972,7 +984,8 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
 
 // Waits for the tabs, which show once an account is signed in.
 - (void)offer:(BOOL)asked tries:(NSUInteger)tries {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kPDTLaunchDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kPDTLaunchDelay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
         UIViewController *root = PDTMainWindow().rootViewController;
         if ([self running]) return;
         if (root.presentedViewController || !PDTTabBar().view.window) {
@@ -986,13 +999,13 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
 
 - (void)askFrom:(UIViewController *)root {
     NSArray<PDTTourStep *> *steps = [self steps:YES];
-    UIAlertController *alert = [UIAlertController
-            alertControllerWithTitle:[@"Check Reddit " stringByAppendingString:PDTRedditVersion()]
-                             message:[NSString stringWithFormat:@"Check every option on this version. The check opens "
-                                                                @"%lu screens on its own, about %@. Cancel stops it "
-                                                                @"at any time.",
-                                                                (unsigned long)steps.count, PDTSeconds([self length:steps])]
-                      preferredStyle:UIAlertControllerStyleAlert];
+    NSString *message = [NSString stringWithFormat:@"Check every option on this version. The check opens %lu screens "
+                                                   @"on its own, about %@. Cancel stops it at any time.",
+                                                   (unsigned long)steps.count, PDTSeconds([self length:steps])];
+    UIAlertController *alert =
+            [UIAlertController alertControllerWithTitle:[@"Check Reddit " stringByAppendingString:PDTRedditVersion()]
+                                                message:message
+                                         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
     UIAlertAction *now = [UIAlertAction actionWithTitle:@"Check now"
                                                   style:UIAlertActionStyleDefault
@@ -1014,8 +1027,8 @@ NSUInteger PDTTourScreens(BOOL everything) {
 
 NSString *PDTTourLength(BOOL everything) {
     NSArray *steps = [[PDTTour shared] steps:everything];
-    return [NSString stringWithFormat:@"%lu screen%@, about %@", (unsigned long)steps.count, steps.count == 1 ? @"" : @"s",
-                                      PDTSeconds([[PDTTour shared] length:steps])];
+    return [NSString stringWithFormat:@"%lu screen%@, about %@", (unsigned long)steps.count,
+                                      steps.count == 1 ? @"" : @"s", PDTSeconds([[PDTTour shared] length:steps])];
 }
 
 void PDTTourSchedule(void) {

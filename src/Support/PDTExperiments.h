@@ -5,8 +5,3 @@
 
 // The last launch closed before Reddit was up: every experiment stays Reddit's this time.
 FOUNDATION_EXPORT BOOL PDTExperimentsHeldBack(void);
-
-#if PRIMEDIT_DEBUG
-// Each experiment, with how often Reddit read it and what it was told.
-FOUNDATION_EXPORT NSString *PDTExperimentsText(void);
-#endif

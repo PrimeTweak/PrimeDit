@@ -13,10 +13,8 @@
 #import "PDTCompatibility.h"
 #import "PDTDataPaths.h"
 #import "PDTPreferences.h"
-#import "PDTProbe.h"
+#import "PDTHomeFeed.h"
 #import "PDTProofs.h"
-#import "PDTRefresh.h"
-#import <objc/runtime.h>
 
 NSString *const PDTScreenHome = @"home";
 NSString *const PDTScreenPost = @"post";
@@ -66,13 +64,6 @@ static NSArray<NSArray<NSString *> *> *PDTMembers(NSString *owner, NSArray<NSStr
     return needs;
 }
 
-// The left menu moved between modules in Reddit 2026.50: the one this build of Reddit has.
-static NSString *PDTDrawerClass(NSString *name) {
-    NSString *moved = [@"_TtC34CommunityDrawer_Rendering_Internal" stringByAppendingString:name];
-    NSString *before = [@"_TtC15CommunityDrawer" stringByAppendingString:name];
-    return NSClassFromString(moved) || !NSClassFromString(before) ? moved : before;
-}
-
 static NSArray<NSDictionary *> *PDTOptions(void) {
     static NSArray *options = nil;
     static dispatch_once_t once;
@@ -81,14 +72,18 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
         NSString *inbox = @"_TtC16MainTabBar_Inbox19InboxViewController";
         NSString *post = @"_TtC27RedditCore_RedditCoreModels4Post";
         NSString *comment = @"_TtC27RedditCore_RedditCoreModels7Comment";
-        NSString *drawer = PDTDrawerClass(@"39CommunityDrawerTableViewDelegateHandler");
-        NSString *drawerScreen = PDTDrawerClass(@"29CommunityDrawerViewController");
+        NSString *drawer =
+                @"_TtC34CommunityDrawer_Rendering_Internal39CommunityDrawerTableViewDelegateHandler";
+        NSString *drawerScreen = @"_TtC34CommunityDrawer_Rendering_Internal29CommunityDrawerViewController";
+        NSString *settings = @"_TtC11AppSettings11AppSettings";
         NSArray *network = @[ @[ @"NSURLSession", @"dataTaskWithRequest:completionHandler:", @"m" ] ];
         NSArray *feed = @[ @"PDTFeedFilter.x" ];
         NSArray *awards = @[ @"awardingTotals", @"totalAwardsReceived", @"canAward" ];
         NSString *threadLine =
-                @"_TtC63Components_CommentTreeItem_CommentTreeItemPresentation_Internal30CommentTreeItemVerticalDivider";
-        NSString *prompts = @"_TtC47Notifications_NotificationsPrompting_ObjCBridge36PushNotificationPromptingManagerObjC";
+                @"_TtC63Components_CommentTreeItem_CommentTreeItemPresentation_Internal"
+                @"30CommentTreeItemVerticalDivider";
+        NSString *prompts = @"_TtC47Notifications_NotificationsPrompting_ObjCBridge"
+                            @"36PushNotificationPromptingManagerObjC";
         NSString *asks = @"_TtC45Notifications_NotificationsPrompting_Internal36PushNotificationPromptingManagerImpl";
         NSString *home = @"_TtC9Home_Impl24HomeScreenViewController";
         options = @[
@@ -104,8 +99,9 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
                       PDTByScreen(@[ PDTScreenHome ], @"No community suggestion came by"), network),
             PDTOption(PDTCompatSuggestionCards, @"Feed", @"Suggestion cards", feed, @"Removed suggestion cards %@",
                       PDTByScreen(@[ PDTScreenHome ], @"No suggestion card came by"), network),
-            PDTOption(PDTCompatAIAnswers, @"Feed", @"AI answers & summaries", @[ @"PDTFeedFilter.x", @"PDTInterface.x" ],
-                      @"Removed AI boxes %@", PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No AI box came by"),
+            PDTOption(PDTCompatAIAnswers, @"Feed", @"AI answers & summaries",
+                      @[ @"PDTFeedFilter.x", @"PDTInterface.x" ], @"Removed AI boxes %@",
+                      PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No AI box came by"),
                       [network arrayByAddingObject:@[ @"_TtC20Search_Core_Internal25SearchBarAskAnswersButton", @"",
                                                       @"k" ]]),
             PDTOption(PDTCompatShopping, @"Feed", @"Shopping", feed, @"Removed product cards %@",
@@ -147,7 +143,11 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
                       PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No pop-up came up"),
                       @[ @[ prompts, @"showUpvotePromptIfNeeded", @"m" ],
                          @[ asks, @"", @"k" ],
-                         @[ @"_TtC11AppSettings11AppSettings", @"triggeredInviteRejectCount", @"m" ],
+                         @[ settings, @"triggeredInviteRejectCount", @"m" ],
+                         @[ settings, @"lastDateNotificationPermissionRePromptShown", @"m" ],
+                         @[ settings, @"getLastDateNotificationPermissionReEnablementPromptShown", @"m" ],
+                         @[ @"_TtC15AccountSettings15AccountSettings", @"inboxPnEnablementBannerLastDismissed",
+                            @"m" ],
                          @[ @"_TtC14RedditTooltips11TooltipView", @"", @"k" ],
                          @[ @"_TtC19Premium_UI_Internal41AnswersPremiumPurchasePopupViewController", @"", @"k" ],
                          @[ @"_TtC30AnonymousBrowsing_IncognitoNUX24IncognitoNUXTutorialView", @"", @"k" ] ]),
@@ -183,10 +183,9 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
                       @"Kept Home in place %@",
                       PDTByScreen(@[ PDTScreenReturn ], @"Proven by use: come back after a long break"),
                       @[ @[ home, @"refreshActiveFeedWithReason:", @"m" ],
-                         @[ @"_TtC20FeedKit_LegacyBridge25BridgedFeedViewController", @"fetchData", @"m" ],
                          @[ @"_TtC12FeedKit_Core17FeedListViewModel", @"", @"k" ] ]),
-            PDTOption(PDTCompatConfirmHomeRefresh, @"Refresh", @"Confirm Home refresh", @[ @"PDTRefresh.x", @"PDTTabs.x" ],
-                      @"Asked before a refresh %@",
+            PDTOption(PDTCompatConfirmHomeRefresh, @"Refresh", @"Confirm Home refresh",
+                      @[ @"PDTRefresh.x", @"PDTTabs.x" ], @"Asked before a refresh %@",
                       PDTByScreen(@[ PDTScreenHome ], @"Home was not at the top of its feed"),
                       PDTMembers(tabBar, @[ @"tabBarController:shouldSelectViewController:", @"isHomeFeedVisible" ])),
             PDTOption(PDTCompatConfirmPullRefresh, @"Refresh", @"Confirm pull to refresh", @[ @"PDTRefresh.x" ],
@@ -204,7 +203,7 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
 
 #pragma mark - What the settings show
 
-// As the switch reads in the settings: on where you have what it names.
+// As the switch reads in the settings: on where Reddit shows what it names.
 static NSString *PDTShown(NSString *key, BOOL fallback, BOOL shownWhenOn) {
     BOOL stored = PDTPrefBool(key, fallback);
     return (shownWhenOn ? !stored : stored) ? @"On" : @"Off";
@@ -252,16 +251,11 @@ NSString *PDTRedditVersion(void) {
     return NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"?";
 }
 
-// A need is a class, one of its members and the kind of member: m method,
-// c class method, i ivar, k the class alone.
+// A need is a class, one of its members and what counts: m the method, k the class alone.
 static BOOL PDTIsPresent(NSArray<NSString *> *need) {
     Class cls = NSClassFromString(need[0]);
     if (cls == Nil) return NO;
-    NSString *kind = need[2];
-    if ([kind isEqualToString:@"m"]) return [cls instancesRespondToSelector:NSSelectorFromString(need[1])];
-    if ([kind isEqualToString:@"c"]) return [cls respondsToSelector:NSSelectorFromString(need[1])];
-    if ([kind isEqualToString:@"i"]) return class_getInstanceVariable(cls, need[1].UTF8String) != NULL;
-    return YES;
+    return ![need[2] isEqualToString:@"m"] || [cls instancesRespondToSelector:NSSelectorFromString(need[1])];
 }
 
 // Everything an option needs that this Reddit build no longer has.
@@ -332,7 +326,8 @@ static NSString *PDTEvidence(NSDictionary *option) {
     NSUInteger acted = PDTProofCount(PDTProofActed, option[@"proofs"]);
     NSUInteger ready = PDTProofCount(PDTProofReady, option[@"proofs"]);
     NSMutableArray<NSString *> *parts = [NSMutableArray array];
-    if (acted > 0) [parts addObject:[option[@"done"] stringByReplacingOccurrencesOfString:@"%@" withString:PDTTimes(acted)]];
+    if (acted > 0)
+        [parts addObject:[option[@"done"] stringByReplacingOccurrencesOfString:@"%@" withString:PDTTimes(acted)]];
     if (ready > 0) [parts addObject:[@"while off, had something to change " stringByAppendingString:PDTTimes(ready)]];
     return [parts componentsJoinedByString:@", "];
 }
@@ -373,11 +368,9 @@ static NSArray<PDTCheckResult *> *PDTDataResults(void) {
         NSUInteger hits = PDTProofCount(PDTProofActed, @[ name ]);
         NSString *failure = PDTProofFailure(@[ name ]);
         NSString *discovered = record[kPDTDataPathDiscovered];
-        result.evidence = [NSString stringWithFormat:@"%@ at %@%@", hits ? [@"Found " stringByAppendingString:PDTTimes(hits)]
-                                                                         : @"Not found yet",
-                                                    record[kPDTDataPathExpected],
-                                                    discovered.length ? [@", now " stringByAppendingString:discovered]
-                                                                      : @""];
+        NSString *found = hits ? [@"Found " stringByAppendingString:PDTTimes(hits)] : @"Not found yet";
+        NSString *moved = discovered.length ? [@", now " stringByAppendingString:discovered] : @"";
+        result.evidence = [NSString stringWithFormat:@"%@ at %@%@", found, record[kPDTDataPathExpected], moved];
         if (failure) {
             result.verdict = PDTVerdictBroken;
             result.detail = failure;
@@ -480,7 +473,7 @@ void PDTCheckArm(void) {
 
 #pragma mark - Status
 
-static NSString *PDTProblems(NSUInteger count) {
+NSString *PDTCompatProblemsText(NSUInteger count) {
     return [NSString stringWithFormat:@"%lu problem%@", (unsigned long)count, count == 1 ? @"" : @"s"];
 }
 
@@ -488,7 +481,7 @@ NSString *PDTCompatStatusText(void) {
     NSArray<PDTCheckResult *> *results = PDTCheckResults();
     NSUInteger broken = PDTCheckCount(results, PDTVerdictBroken);
     NSUInteger waiting = PDTCheckCount(results, PDTVerdictNotTested);
-    if (broken > 0) return PDTProblems(broken);
+    if (broken > 0) return PDTCompatProblemsText(broken);
     if (PDTProofCheckIsDue()) return @"Not checked yet";
     return waiting > 0 ? [NSString stringWithFormat:@"%lu not tested", (unsigned long)waiting] : @"Compatible";
 }
@@ -520,8 +513,9 @@ NSString *PDTCheckReport(void) {
             @"PrimeDit %@ \u00b7 Reddit %@ (%@) \u00b7 iOS %@ \u00b7 fleXD %d sources\n"
             @"%lu broken \u00b7 %lu not tested \u00b7 %lu working\n"
             @"Counting since %@ \u00b7 this build since %@\n",
-            @PRIMEDIT_VERSION, PDTRedditVersion(), info[@"CFBundleVersion"] ?: @"?", UIDevice.currentDevice.systemVersion,
-            (int)PDT_FLEX_SOURCES, (unsigned long)PDTCheckCount(results, PDTVerdictBroken),
+            @PRIMEDIT_VERSION, PDTRedditVersion(), info[@"CFBundleVersion"] ?: @"?",
+            UIDevice.currentDevice.systemVersion, (int)PDT_FLEX_SOURCES,
+            (unsigned long)PDTCheckCount(results, PDTVerdictBroken),
             (unsigned long)PDTCheckCount(results, PDTVerdictNotTested),
             (unsigned long)PDTCheckCount(results, PDTVerdictWorking), [day stringFromDate:PDTProofSince(NO)],
             [day stringFromDate:PDTProofSince(YES)]];
@@ -543,9 +537,7 @@ NSString *PDTCheckReport(void) {
     [text appendFormat:@"\n--- answers this launch ---\n%@\n", PDTCompatResponsesText()];
     NSString *units = PDTCompatFeedUnitsText();
     if (units.length > 0) [text appendFormat:@"\n--- feed cards no filter knows ---\n%@\n", units];
-    NSString *home = PDTCompatHomeReturnText();
-    if (home.length > 0) [text appendFormat:@"\n--- Home on return ---\n%@\n", home];
-    [text appendString:PDTProbeReport()];
+    [text appendFormat:@"\n--- Home feed ---\n%@\n", PDTHomeFeedText()];
     [text appendFormat:@"\n--- counts ---\n%@", PDTProofCountsText()];
     NSString *log = PDTCompatLogText();
     if (log.length > 0) [text appendFormat:@"\n--- log ---\n%@\n", log];

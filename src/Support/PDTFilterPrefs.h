@@ -23,7 +23,7 @@ typedef struct {
 } PrimeDitPrefs;
 
 // Filter options, reloaded on every settings change notification.
-extern PrimeDitPrefs globalPrefs;
+extern PrimeDitPrefs gFilterPrefs;
 
 // Loads the options and follows settings changes; called once at launch.
 void PDTStartFilterPrefs(void);

@@ -10,7 +10,7 @@
 - (BOOL)shouldAutoCollapse {
     PDTCOMPAT_REACHED(PDTCompatAutoMod, @"models");
     if (![((Comment *)self).authorPk isEqualToString:@"t2_6l4z3"]) return %orig;
-    if (!globalPrefs.automod) {
+    if (!gFilterPrefs.automod) {
         PDTCOMPAT_READY(PDTCompatAutoMod);
         return %orig;
     }

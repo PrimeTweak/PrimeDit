@@ -1,6 +1,5 @@
-// Reddit classes by name, wherever Reddit's Swift modules put them.
+// Reddit's post and comment models, by name.
 
 #import <Foundation/Foundation.h>
 
-// The class named name, as is or under one of Reddit's module prefixes.
 Class PDTCoreClass(NSString *name);

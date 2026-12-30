@@ -12,7 +12,7 @@
     PDTCOMPAT_REACHED(PDTCompatAwards, @"models");
     NSArray *awards = %orig;
     BOOL some = [awards isKindOfClass:NSArray.class] && awards.count > 0;
-    if (!globalPrefs.awards) {
+    if (!gFilterPrefs.awards) {
         if (some) PDTCOMPAT_READY_ON(PDTCompatAwards, @"models");
         return awards;
     }
@@ -20,14 +20,14 @@
     return nil;
 }
 - (NSUInteger)totalAwardsReceived {
-    return globalPrefs.awards ? 0 : %orig;
+    return gFilterPrefs.awards ? 0 : %orig;
 }
 - (BOOL)canAward {
-    return globalPrefs.awards ? NO : %orig;
+    return gFilterPrefs.awards ? NO : %orig;
 }
 - (BOOL)isScoreHidden {
     PDTCOMPAT_REACHED(PDTCompatCounts, @"models");
-    if (globalPrefs.scores) {
+    if (gFilterPrefs.scores) {
         PDTCOMPAT_ACTED(PDTCompatCounts, @"Post score");
         return YES;
     }
@@ -41,7 +41,7 @@
     PDTCOMPAT_REACHED(PDTCompatAwards, @"models");
     NSArray *awards = %orig;
     BOOL some = [awards isKindOfClass:NSArray.class] && awards.count > 0;
-    if (!globalPrefs.awards) {
+    if (!gFilterPrefs.awards) {
         if (some) PDTCOMPAT_READY_ON(PDTCompatAwards, @"models");
         return awards;
     }
@@ -49,14 +49,14 @@
     return nil;
 }
 - (NSUInteger)totalAwardsReceived {
-    return globalPrefs.awards ? 0 : %orig;
+    return gFilterPrefs.awards ? 0 : %orig;
 }
 - (BOOL)canAward {
-    return globalPrefs.awards ? NO : %orig;
+    return gFilterPrefs.awards ? NO : %orig;
 }
 - (BOOL)isScoreHidden {
     PDTCOMPAT_REACHED(PDTCompatCounts, @"models");
-    if (globalPrefs.scores) {
+    if (gFilterPrefs.scores) {
         PDTCOMPAT_ACTED(PDTCompatCounts, @"Comment score");
         return YES;
     }

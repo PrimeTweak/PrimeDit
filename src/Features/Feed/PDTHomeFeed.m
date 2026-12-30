@@ -400,7 +400,7 @@ static NSString *PDTSpaceOut(NSMutableArray *cards, NSString *last) {
         _lastCommunity = PDTSpaceOut(mixed, _lastCommunity);
     }
 #if PRIMEDIT_DEBUG
-    [self note:mixed brought:brought repeated:cards.count - own.count place:place];
+    [self note:mixed brought:brought.count repeated:cards.count - own.count place:place];
 #endif
     [cards setArray:mixed];
     [self remember];
@@ -426,33 +426,29 @@ static NSString *PDTSpaceOut(NSMutableArray *cards, NSString *last) {
 
 #if PRIMEDIT_DEBUG
 static NSMutableArray<NSString *> *gPages;
-static const NSUInteger kPDTMostLines = 120;
+static const NSUInteger kPDTMostPages = 20;
 
-// The page as it goes on screen, each card with the feed it comes from.
-- (void)note:(NSArray *)mixed brought:(NSArray *)brought repeated:(NSUInteger)repeated place:(NSString *)place {
-    NSMutableArray<NSString *> *lines = [NSMutableArray array];
-    __block NSString *last = nil;
-    __block NSUInteger repeats = 0;
-    [mixed enumerateObjectsUsingBlock:^(NSDictionary *card, NSUInteger index, BOOL *stop) {
-        NSString *feed = [brought indexOfObjectIdenticalTo:card] != NSNotFound ? @"Following" : @"For You";
-        NSString *community = PDTIsAdCard(card) ? nil : PDTCommunity(card);
-        if (community && [community isEqualToString:last]) repeats++;
+// One line for each page as it goes on screen: what each feed gave, and whether the posts of a
+// community are kept apart.
+- (void)note:(NSArray *)mixed brought:(NSUInteger)brought repeated:(NSUInteger)repeated place:(NSString *)place {
+    NSString *last = nil;
+    NSUInteger ads = 0, together = 0;
+    for (NSDictionary *card in mixed) {
+        BOOL ad = PDTIsAdCard(card);
+        if (ad) ads++;
+        NSString *community = ad ? nil : PDTCommunity(card);
+        if (community && [community isEqualToString:last]) together++;
         if (community) last = community;
-        [lines addObject:[NSString stringWithFormat:@"  %lu. %@ \u00b7 %@", (unsigned long)index + 1, feed,
-                                                    PDTIsAdCard(card) ? @"an ad" : community ?: @"no community named"]];
-    }];
-    [lines insertObject:[NSString stringWithFormat:@"%@: %lu from For You, %lu from Following, %lu already brought "
-                                                   @"\u00b7 %lu waiting%@ \u00b7 same community twice in a row: %lu",
-                                                   place, (unsigned long)(mixed.count - brought.count),
-                                                   (unsigned long)brought.count, (unsigned long)repeated,
-                                                   (unsigned long)_waiting.count,
-                                                   _ended ? @", no more pages" : _asking ? @", still asking" : @"",
-                                                   (unsigned long)repeats]
-                atIndex:0];
+    }
+    NSString *line = [NSString stringWithFormat:
+            @"%@: %lu from For You, %lu from Following, %lu ads \u00b7 %lu already shown \u00b7 "
+            @"%lu twice in a row from one community", place, (unsigned long)(mixed.count - brought - ads),
+            (unsigned long)brought, (unsigned long)ads, (unsigned long)repeated, (unsigned long)together];
     static dispatch_once_t once;
     dispatch_once(&once, ^{ gPages = [NSMutableArray array]; });
     @synchronized (gPages) {
-        if (gPages.count < kPDTMostLines) [gPages addObjectsFromArray:lines];
+        [gPages addObject:line];
+        if (gPages.count > kPDTMostPages) [gPages removeObjectAtIndex:0];
     }
 }
 #endif
@@ -502,7 +498,9 @@ PDTAnswerHandler PDTMixFollowing(NSURLSession *session, NSURLRequest *request, P
 
 #if PRIMEDIT_DEBUG
 NSString *PDTHomeFeedText(void) {
-    NSString *feeds = PDTHomeIsOneFeed() ? @"one feed since this launch" : @"For You and Following since this launch";
+    NSString *feeds = PDTExperimentsHeldBack() ? @"left to Reddit: the last launch closed too soon"
+                      : PDTHomeIsOneFeed()     ? @"one feed since this launch"
+                                               : @"For You and Following since this launch";
     if (!gPages) return feeds;
     @synchronized (gPages) {
         return [[@[ feeds ] arrayByAddingObjectsFromArray:gPages] componentsJoinedByString:@"\n"];

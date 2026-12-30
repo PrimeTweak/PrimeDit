@@ -3,7 +3,6 @@
 #import "PDTHomeFeed.h"
 #import "PDTPreferences.h"
 #import "fishhook/fishhook.h"
-#import <stdatomic.h>
 
 // Reddit 2026.50 reads each experiment through one function of its framework, which gives the
 // name it asks about. Under a name nobody knows, Reddit falls back on its default: off.
@@ -22,9 +21,13 @@ typedef struct {
 } PDTSwitch;
 typedef const PDTSwitch *(*PDTSwitchReader)(void);
 
+// An experiment behind a question of Reddit's own, which also says whether the answer counts.
+typedef __attribute__((swiftcall)) bool (*PDTQuestionReader)(bool counts,
+                                                             __attribute__((swift_context)) void *manager);
+
 // Set while Reddit launches. Still set at the next launch, Reddit closed too soon, maybe because
 // of an experiment read as off.
-static NSString *const kPDTLaunchKey = @"primedit_single_home_launching";
+static NSString *const kPDTLaunchKey = @"primedit_launching";
 static const NSTimeInterval kPDTLaunched = 3.0;
 static BOOL gHeldBack;
 
@@ -39,35 +42,17 @@ static void PDTUnknownName(uint64_t name[2]) {
     memcpy(name, letters, sizeof(letters));
 }
 
-#if PRIMEDIT_DEBUG
-#define PDT_COUNT_READ(which, off)           \
-    do {                                     \
-        atomic_fetch_add(&reads_##which, 1); \
-        atomic_store(&off_##which, (off));   \
-    } while (0)
-#define PDT_COUNTERS(which)           \
-    static atomic_uint reads_##which; \
-    static atomic_bool off_##which;
-#else
-#define PDT_COUNT_READ(which, off) \
-    do {                           \
-    } while (0)
-#define PDT_COUNTERS(which)
-#endif
-
+// The first two kinds of reader give a name nobody knows while their experiment is to read as off;
+// the third answers no.
 #define PDT_VARIANTS(which, isOff)                                     \
-    PDT_COUNTERS(which)                                                \
     static PDTVariantsReader orig_##which;                             \
     static __attribute__((swiftcall)) PDTVariants read_##which(void) { \
         PDTVariants experiment = orig_##which();                       \
-        BOOL off = (isOff);                                            \
-        PDT_COUNT_READ(which, off);                                    \
-        if (off) PDTUnknownName(experiment.name);                      \
+        if (isOff) PDTUnknownName(experiment.name);                    \
         return experiment;                                             \
     }
 
 #define PDT_SWITCH(which, isOff)                      \
-    PDT_COUNTERS(which)                               \
     static PDTSwitchReader orig_##which;              \
     static const PDTSwitch *read_##which(void) {      \
         static PDTSwitch renamed;                     \
@@ -77,9 +62,14 @@ static void PDTUnknownName(uint64_t name[2]) {
             renamed = *experiment;                    \
             PDTUnknownName(renamed.name);             \
         });                                           \
-        BOOL off = (isOff);                           \
-        PDT_COUNT_READ(which, off);                   \
-        return off ? &renamed : experiment;           \
+        return (isOff) ? &renamed : experiment;       \
+    }
+
+#define PDT_QUESTION(which, isOff)                                                                              \
+    static PDTQuestionReader orig_##which;                                                                      \
+    static __attribute__((swiftcall)) bool read_##which(bool counts,                                            \
+                                                        __attribute__((swift_context)) void *manager) {         \
+        return (isOff) ? false : orig_##which(counts, manager);                                                 \
     }
 
 #pragma mark - Home
@@ -113,11 +103,35 @@ PDT_SWITCH(shareAfterSaving, PDTNoShareNudges())
 PDT_SWITCH(shareAfterPosting, PDTNoShareNudges())
 PDT_SWITCH(shareAfterUpvoting, PDTNoShareNudges())
 
+#pragma mark - Notification prompts
+
+static BOOL PDTNoPrompts(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:kPrimeDitHideNags];
+}
+
+// Prompts about notifications that Reddit's servers call for, before iOS was asked and after a no.
+// Without them, Reddit goes by the date of its last prompt, which PDTInterface.x answers.
+PDT_QUESTION(serverPrompts, PDTNoPrompts())
+PDT_QUESTION(serverReminders, PDTNoPrompts())
+
 #pragma mark - Start
 
 #define PDT_READER(symbol, name) {symbol, (void *)read_##name, (void **)&orig_##name}
 #define PDT_FEED_READER "$s19ExperimentKit_Types012MultiVariantA0P04FeedB12_ExperimentsAA0deA4TypeVyAD"
 #define PDT_SHARE_READER "$s19ExperimentKit_Types13SingleVariantV19Sharing_ExperimentsE"
+#define PDT_PROMPT_READER "$s014ExperimentKit_A10Management0A7ManagerC25Notifications_ExperimentsE"
+
+#if PRIMEDIT_DEBUG
+// An experiment without its reader is out of reach, and so is what an option does with it.
+static void PDTCheckReaders(void) {
+    if (!orig_forYouFollowing || !orig_homeInParts || !orig_homeKeptPage)
+        PDTCOMPAT_FAIL(PDTCompatHomeTabs, @"Reddit\u2019s experiments for Home were not found");
+    if (!orig_shareAfterSaving || !orig_shareAfterPosting || !orig_shareAfterUpvoting)
+        PDTCOMPAT_FAIL(PDTCompatNags, @"Reddit\u2019s share nudges were not found");
+    if (!orig_serverPrompts || !orig_serverReminders)
+        PDTCOMPAT_FAIL(PDTCompatNags, @"The notification prompts of Reddit\u2019s servers were not found");
+}
+#endif
 
 __attribute__((constructor)) static void PDTExperimentsStart(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -125,7 +139,12 @@ __attribute__((constructor)) static void PDTExperimentsStart(void) {
     [defaults setBool:!gHeldBack forKey:kPDTLaunchKey];
     if (gHeldBack) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kPDTLaunched * NSEC_PER_SEC)), dispatch_get_main_queue(),
-                   ^{ [defaults removeObjectForKey:kPDTLaunchKey]; });
+                   ^{
+        [defaults removeObjectForKey:kPDTLaunchKey];
+#if PRIMEDIT_DEBUG
+        PDTCheckReaders();
+#endif
+    });
     struct rebinding readers[] = {
         PDT_READER(PDT_FEED_READER "23ForYouFollowingVariantsOGRszrlE03forjK0AIvgZ", forYouFollowing),
         PDT_READER(PDT_FEED_READER "04HomeF18DeferQueryVariantsOGRszrlE04homefjK0AIvgZ", homeInParts),
@@ -133,28 +152,9 @@ __attribute__((constructor)) static void PDTExperimentsStart(void) {
         PDT_READER(PDT_SHARE_READER "14shareNudgeSaveACvau", shareAfterSaving),
         PDT_READER(PDT_SHARE_READER "22shareNudgePostCreationACvau", shareAfterPosting),
         PDT_READER(PDT_SHARE_READER "16shareNudgeV2GateACvau", shareAfterUpvoting),
+        PDT_READER(PDT_PROMPT_READER "38isRepromptUxtsDeferredPromptingEnabled12shouldExposeS2b_tF", serverPrompts),
+        PDT_READER(PDT_PROMPT_READER "42isReenablementUxtsDeferredPromptingEnabled12shouldExposeS2b_tF",
+                   serverReminders),
     };
     rebind_symbols(readers, sizeof(readers) / sizeof(readers[0]));
 }
-
-#if PRIMEDIT_DEBUG
-#define PDT_READ_TEXT(name, title)                                                                         \
-    [NSString stringWithFormat:@"%@: %@", title,                                                           \
-                               !orig_##name            ? @"not found in Reddit"                            \
-                               : atomic_load(&reads_##name) == 0 ? @"not read yet"                         \
-                                                       : [NSString stringWithFormat:@"read %u times, %@",  \
-                                                                                    atomic_load(&reads_##name), \
-                                                                                    atomic_load(&off_##name)    \
-                                                                                        ? @"told off"           \
-                                                                                        : @"left to Reddit"]]
-
-NSString *PDTExperimentsText(void) {
-    if (gHeldBack) return @"left to Reddit: the last launch closed too soon";
-    return [@[
-        PDT_READ_TEXT(forYouFollowing, @"For You and Following"), PDT_READ_TEXT(homeInParts, @"Home in parts"),
-        PDT_READ_TEXT(homeKeptPage, @"Home from a kept page"), PDT_READ_TEXT(shareAfterSaving, @"share after saving"),
-        PDT_READ_TEXT(shareAfterPosting, @"share after posting"),
-        PDT_READ_TEXT(shareAfterUpvoting, @"share after an upvote")
-    ] componentsJoinedByString:@"\n"];
-}
-#endif

@@ -7,7 +7,7 @@
 #import "PDTTabs.h"
 #import "PDTRefresh.h"
 
-// Tab bar options (Reddit 2026.38).
+// Tab bar options, checked on Reddit 2026.50.
 // The Chat tab splits Reddit's Inbox into two tabs that share one Inbox
 // instance; a container re-parents it on appear and flips its inner segment.
 
@@ -55,15 +55,12 @@ static BOOL PDTTabLabelMatches(UIViewController *vc, NSString *word, BOOL contai
 
 static BOOL PDTLooksLikeHomeTab(UIViewController *vc) {
     NSString *name = NSStringFromClass(vc.class);
-    if (([name containsString:@"Home_Impl"] && [name containsString:@"HomeScreen"]) ||
-            [name containsString:@"InitialHomeFeedController"] || [name containsString:@"MainScreenHomeTab"])
-        return YES;
+    if ([name containsString:@"Home_Impl"] && [name containsString:@"HomeScreen"]) return YES;
     return PDTTabLabelMatches(vc, @"home", NO);
 }
 
 static BOOL PDTLooksLikeGamesTab(UIViewController *vc) {
-    NSString *name = NSStringFromClass(vc.class);
-    if ([name containsString:@"MainScreenGamesTab"] || [name containsString:@"GamesHub"]) return YES;
+    if ([NSStringFromClass(vc.class) containsString:@"GamesHub"]) return YES;
     if ([vc.tabBarItem.accessibilityIdentifier.lowercaseString containsString:@"game"]) return YES;
     return PDTTabLabelMatches(vc, @"game", YES);
 }
@@ -474,8 +471,8 @@ static PDTContainerViewController *PDTContainerHolding(UIViewController *content
 static NSString *const kPDTMarkReadIdentifier = @"reddit_chat__navigation_bar__mark_read_button";
 static NSString *const kPDTMarkReadAction = @"tappedMarkAllAsRead";
 
-// Reddit's "mark all as read" envelope, known by the identifier and action it
-// carries on Reddit 2026.38, under any control event.
+// Reddit's "mark all as read" envelope, known by the identifier and the action it
+// carries, under any control event.
 static BOOL PDTIsArchiveView(UIView *view) {
     if ([view.accessibilityIdentifier isEqualToString:kPDTMarkReadIdentifier]) return YES;
     if (![view isKindOfClass:UIControl.class]) return NO;
@@ -562,7 +559,8 @@ static void PDTSyncPageInsets(UIViewController *content, id pager, BOOL split) {
         UIEdgeInsets insets = page.additionalSafeAreaInsets;
         if (split) {
             if (insets.top < 0.5) continue;
-            if (!original) objc_setAssociatedObject(page, &kPDTPageTopKey, @(insets.top), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (!original)
+                objc_setAssociatedObject(page, &kPDTPageTopKey, @(insets.top), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             insets.top = 0;
         } else {
             if (!original) continue;
@@ -586,8 +584,8 @@ static void PDTSetListTop(UIScrollView *scroll, CGFloat top) {
     if (atTop) scroll.contentOffset = CGPointMake(scroll.contentOffset.x, -scroll.adjustedContentInset.top);
 }
 
-// The Inbox page's list: Reddit's own getter when it answers (it answers nothing in Reddit
-// 2026.38, measured), else the largest visible table or collection view in the page.
+// The Inbox page's list: what Reddit's own getter gives, or else the largest table or
+// collection view visible in the page.
 static UIScrollView *PDTFindInboxList(UIViewController *content) {
     UIScrollView *scroll = PDTGetObject(content, @"currentOnScreenScrollView");
     if ([scroll isKindOfClass:UIScrollView.class]) return scroll;
@@ -751,7 +749,8 @@ static void PDTCompatCollectControls(UIView *view, int depth, NSMutableArray<NSS
         NSMutableSet<NSString *> *actions = [NSMutableSet set];
         for (id target in control.allTargets)
             for (NSUInteger bit = 0; bit < 32; bit++) {
-                NSArray<NSString *> *names = [control actionsForTarget:target forControlEvent:(UIControlEvents)(1UL << bit)];
+                UIControlEvents event = (UIControlEvents)(1UL << bit);
+                NSArray<NSString *> *names = [control actionsForTarget:target forControlEvent:event];
                 if (names) [actions addObjectsFromArray:names];
             }
         NSString *identifier = view.accessibilityIdentifier;
@@ -767,7 +766,8 @@ static NSString *PDTCompatDescribeTrailingItems(UINavigationItem *navigationItem
     for (UIBarButtonItem *item in PDTTrailingItems(navigationItem)) {
         NSMutableArray<NSString *> *controls = [NSMutableArray array];
         PDTCompatCollectControls(item.customView, 0, controls);
-        [parts addObject:[NSString stringWithFormat:@"[%@ %s %@]", item.action ? NSStringFromSelector(item.action) : @"-",
+        [parts addObject:[NSString stringWithFormat:@"[%@ %s %@]",
+                                                     item.action ? NSStringFromSelector(item.action) : @"-",
                                                      item.customView ? object_getClassName(item.customView) : "-",
                                                      [controls componentsJoinedByString:@" "]]];
     }
@@ -895,9 +895,8 @@ static void PDTTryApplyLaunchTab(UITabBarController *tbc) {
 
 #pragma mark - Tab bar minimizing
 
-// Reddit asks iOS to minimize its tab bar on scroll (setTabBarMinimizeBehavior:, measured in
-// Reddit 2026.38). With Compact tab bar off, every request becomes "never" (raw value 1);
-// Reddit's last request is kept so the option can be turned off again.
+// Reddit asks iOS to minimize its tab bar on scroll. With Compact tab bar off, every request
+// becomes "never" (raw value 1); Reddit's last one is kept for when the option is on again.
 static const NSInteger kPDTMinimizeNever = 1;
 static NSInteger gRedditMinimizeBehavior = -1;
 static BOOL gApplyingMinimize;

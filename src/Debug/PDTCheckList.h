@@ -55,5 +55,6 @@ FOUNDATION_EXPORT NSString *PDTCheckReport(void);
 // "Not checked yet" or "2 problems", and its color.
 FOUNDATION_EXPORT NSString *PDTCompatStatusText(void);
 FOUNDATION_EXPORT UIColor *PDTCompatStatusColor(void);
+FOUNDATION_EXPORT NSString *PDTCompatProblemsText(NSUInteger count);
 
 #endif

@@ -84,12 +84,6 @@ static void PDTLoad(void) {
     }
     store[@"prints"] = PDTSourcePrints();
     store[@"counts"] = PDTCopy(store[@"counts"]);
-    // Counts kept by earlier builds had an unused first slot: ready and acted stay as they were.
-    for (NSString *name in [store[@"counts"] allKeys]) {
-        NSArray *count = store[@"counts"][name];
-        if ([count isKindOfClass:NSArray.class] && count.count == 3)
-            store[@"counts"][name] = [count subarrayWithRange:NSMakeRange(1, 2)];
-    }
     store[@"failures"] = PDTCopy(store[@"failures"]);
     store[@"screens"] = PDTCopy(store[@"screens"]);
     gStore = store;
@@ -162,7 +156,7 @@ NSUInteger PDTProofCount(PDTProofKind kind, NSArray<NSString *> *names) {
     PDTWithStore(^(NSMutableDictionary *store) {
         for (NSString *name in names) {
             NSArray<NSNumber *> *count = store[@"counts"][name];
-            if (count.count == 2) total += count[(NSUInteger)kind].unsignedIntegerValue;
+            if (count) total += count[(NSUInteger)kind].unsignedIntegerValue;
         }
     });
     return total;
@@ -182,7 +176,6 @@ NSString *PDTProofCountsText(void) {
         NSDictionary<NSString *, NSArray<NSNumber *> *> *counts = store[@"counts"];
         for (NSString *name in [counts.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
             NSArray<NSNumber *> *count = counts[name];
-            if (count.count != 2) continue;
             [text appendFormat:@"%@  ready %@, acted %@\n", name, count[0], count[1]];
         }
     });

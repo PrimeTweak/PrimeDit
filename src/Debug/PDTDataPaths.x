@@ -5,17 +5,13 @@
 
 NSString *const kPDTDataPathOperation = @"op";
 NSString *const kPDTDataPathExpected = @"expected";
-NSString *const kPDTDataPathHits = @"hits";
-NSString *const kPDTDataPathMisses = @"misses";
 NSString *const kPDTDataPathDiscovered = @"discovered";
-NSString *const kPDTDataPathLastResolved = @"lastResolved";
-NSString *const kPDTDataPathSeen = @"seen";
 NSString *const kPDTDataPathFailedJSON = @"failedJSON";
 
 // Bounds that keep the search cheap even on a large response.
-static const NSInteger kPDTMaxVisited = 6000; // total nodes inspected
-static const NSInteger kPDTMaxDepth = 9;      // key-path depth
-static const NSUInteger kPDTMaxArrayElements = 6; // array elements descended into
+static const NSInteger kPDTMaxVisited = 6000;      // total nodes inspected
+static const NSInteger kPDTMaxDepth = 9;           // key-path depth
+static const NSUInteger kPDTMaxArrayElements = 6;  // array elements descended into
 
 @implementation PDTDataPathTracker {
     dispatch_queue_t _queue;             // serializes all access to the stores
@@ -49,28 +45,17 @@ static const NSUInteger kPDTMaxArrayElements = 6; // array elements descended in
     return self;
 }
 
-// Runs on _queue, or from init before the tracker is shared.
+// Runs from init, before the tracker is shared.
 - (void)seedOperation:(NSString *)op expected:(NSString *)expected {
-    if (_records[op]) {
-        _records[op][kPDTDataPathExpected] = expected;
-        return;
-    }
     [_order addObject:op];
-    _records[op] = [@{
-        kPDTDataPathOperation : op,
-        kPDTDataPathExpected : expected,
-        kPDTDataPathHits : @0,
-        kPDTDataPathMisses : @0,
-        kPDTDataPathLastResolved : @NO,
-        kPDTDataPathSeen : @NO,
-    } mutableCopy];
+    _records[op] = [@{kPDTDataPathOperation : op, kPDTDataPathExpected : expected} mutableCopy];
 }
 
 - (void)recordOperation:(NSString *)operation
            expectedPath:(NSString *)expectedPath
                resolved:(BOOL)resolved
                    json:(id)json
-              shape:(PDTDataShape)shape {
+                  shape:(PDTDataShape)shape {
     if (operation.length == 0) return;
     NSString *proof = [@"data " stringByAppendingString:operation];
 
@@ -80,20 +65,10 @@ static const NSUInteger kPDTMaxArrayElements = 6; // array elements descended in
     dispatch_sync(_queue, ^{
         NSMutableDictionary *record = _records[operation];
         known = record != nil;
-        if (record) {
-            // Stats first, so the address no longer reads "not seen".
-            record[kPDTDataPathSeen] = @YES;
-            record[kPDTDataPathLastResolved] = @(resolved);
-
-            if (resolved) {
-                record[kPDTDataPathHits] = @([record[kPDTDataPathHits] integerValue] + 1);
-            } else {
-                record[kPDTDataPathMisses] = @([record[kPDTDataPathMisses] integerValue] + 1);
-                // A miss without a known new address triggers the search.
-                found = record[kPDTDataPathDiscovered];
-                needsDiscovery = found == nil;
-            }
-        }
+        if (!known || resolved) return;
+        // A miss without a known new address triggers the search.
+        found = record[kPDTDataPathDiscovered];
+        needsDiscovery = found == nil;
     });
 
     // A miss stays a failure on this version of Reddit until the address answers again.
@@ -117,10 +92,11 @@ static const NSUInteger kPDTMaxArrayElements = 6; // array elements descended in
                 record[kPDTDataPathDiscovered] = discovered;
             } else {
                 // Nothing found: the response is kept so it can be copied from the report.
-                NSData *jsonData = [NSJSONSerialization dataWithJSONObject:json options:NSJSONWritingPrettyPrinted error:nil];
-                if (jsonData) {
-                    record[kPDTDataPathFailedJSON] = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
-                }
+                NSData *data = [NSJSONSerialization dataWithJSONObject:json
+                                                               options:NSJSONWritingPrettyPrinted
+                                                                 error:nil];
+                if (data)
+                    record[kPDTDataPathFailedJSON] = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
             }
         }
     });
@@ -137,20 +113,6 @@ static const NSUInteger kPDTMaxArrayElements = 6; // array elements descended in
         result = out;
     });
     return result;
-}
-
-- (void)reset {
-    dispatch_sync(_queue, ^{
-        for (NSString *op in _order) {
-            NSMutableDictionary *record = _records[op];
-            record[kPDTDataPathHits] = @0;
-            record[kPDTDataPathMisses] = @0;
-            record[kPDTDataPathLastResolved] = @NO;
-            record[kPDTDataPathSeen] = @NO;
-            [record removeObjectForKey:kPDTDataPathDiscovered];
-            [record removeObjectForKey:kPDTDataPathFailedJSON];
-        }
-    });
 }
 
 #pragma mark - Discovery
@@ -273,4 +235,4 @@ static const NSUInteger kPDTMaxArrayElements = 6; // array elements descended in
 
 @end
 
-#endif // PRIMEDIT_DEBUG
+#endif

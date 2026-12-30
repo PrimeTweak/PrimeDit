@@ -1,15 +1,18 @@
 #import <CoreFoundation/CoreFoundation.h>
-#import "PDTSettingsViewController.h"
-#import "PDTDataPaths.h"
+#import <objc/message.h>
+#import <objc/runtime.h>
 #import "PDTCache.h"
 #import "PDTCompatibility.h"
+#import "PDTIcons.h"
+#import "PDTPreferences.h"
+#import "PDTSettingsViewController.h"
 #if PRIMEDIT_DEBUG
 #import "PDTCheckList.h"
 #import "PDTProofs.h"
 #import "PDTTour.h"
 #endif
 
-#import "PDTIcons.h"
+// The colors of a palette, kept with the thread lines they draw.
 extern NSArray<UIColor *> *PDTPaletteColors(NSInteger index);
 
 // The name, with the version when the Makefile gives it.
@@ -20,7 +23,7 @@ extern NSArray<UIColor *> *PDTPaletteColors(NSInteger index);
 #endif
 
 // Tells every hook that an option changed.
-static void postPrefsUpdatedNotification(void) {
+static void PDTPostPrefsChanged(void) {
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                          CFSTR(kPrimeDitPrefsNotification), NULL, NULL, true);
 }
@@ -28,14 +31,10 @@ static void postPrefsUpdatedNotification(void) {
 // Reddit asset icons are scaled to 20 pt in settings rows.
 static const CGFloat kPDTIconSize = 20.0;
 
-#import <objc/runtime.h>
-#import <objc/message.h>
-
 #pragma mark - Native settings styling
 
-// Metrics measured on Reddit 2026.38's own Settings screen (3 px = 1 pt).
+// Metrics measured on Reddit's own Settings screen (3 px = 1 pt).
 static const CGFloat kPDTRowHeight = 48.0;
-static const CGFloat kPDTRowHeightWithSubtitle = 64.0;
 static const CGFloat kPDTHeaderHeight = 32.0;
 static const CGFloat kPDTSectionGap = 16.0;
 static const CGFloat kPDTIconCenterX = 32.0;
@@ -98,7 +97,7 @@ static UIColor *PDTDestructiveColor(void) {
     return color;
 }
 
-// Info buttons as pale next to their header as Instagram's (measured), in Reddit's cool gray.
+// Info buttons, paler than the header they sit next to, in Reddit's cool gray.
 static UIColor *PDTInfoColor(void) {
     static UIColor *color;
     static dispatch_once_t once;
@@ -134,7 +133,6 @@ typedef NS_ENUM(NSInteger, PDTAccessory) {
 @interface PDTSettingsCell : UITableViewCell
 @property(nonatomic, strong, readonly) UISwitch *toggle;
 - (void)configureWithTitle:(NSString *)title
-                  subtitle:(NSString *)subtitle
                      value:(NSString *)value
                       icon:(UIImage *)icon
                  accessory:(PDTAccessory)accessory;
@@ -146,7 +144,6 @@ typedef NS_ENUM(NSInteger, PDTAccessory) {
 @implementation PDTSettingsCell {
     UIImageView *_iconView;
     UILabel *_titleLabel;
-    UILabel *_subtitleLabel;
     UILabel *_valueLabel;
     UIImageView *_markView;
     UIStackView *_swatchStack;
@@ -167,15 +164,7 @@ typedef NS_ENUM(NSInteger, PDTAccessory) {
     _titleLabel = [[UILabel alloc] init];
     _titleLabel.font = PDTSettingsFont(17.0, NO);
     _titleLabel.textColor = PDTPrimaryColor();
-
-    _subtitleLabel = [[UILabel alloc] init];
-    _subtitleLabel.font = PDTSettingsFont(12.0, NO);
-    _subtitleLabel.textColor = PDTSecondaryColor();
-
-    UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[ _titleLabel, _subtitleLabel ]];
-    text.axis = UILayoutConstraintAxisVertical;
-    text.spacing = 2.0;
-    text.translatesAutoresizingMaskIntoConstraints = NO;
+    _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
     _valueLabel = [[UILabel alloc] init];
     _valueLabel.font = PDTSettingsFont(16.0, NO);
@@ -204,11 +193,11 @@ typedef NS_ENUM(NSInteger, PDTAccessory) {
     trailing.translatesAutoresizingMaskIntoConstraints = NO;
 
     [self.contentView addSubview:_iconView];
-    [self.contentView addSubview:text];
+    [self.contentView addSubview:_titleLabel];
     [self.contentView addSubview:trailing];
 
-    _textLeading = [text.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor
-                                                      constant:kPDTTextInset];
+    _textLeading = [_titleLabel.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor
+                                                             constant:kPDTTextInset];
     _trailingInset = [trailing.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor
                                                              constant:-20.0];
     [NSLayoutConstraint activateConstraints:@[
@@ -217,8 +206,8 @@ typedef NS_ENUM(NSInteger, PDTAccessory) {
         [_iconView.widthAnchor constraintEqualToConstant:kPDTIconBox],
         [_iconView.heightAnchor constraintEqualToConstant:kPDTIconBox],
         _textLeading,
-        [text.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-        [text.trailingAnchor constraintLessThanOrEqualToAnchor:trailing.leadingAnchor constant:-12.0],
+        [_titleLabel.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+        [_titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:trailing.leadingAnchor constant:-12.0],
         _trailingInset,
         [trailing.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
       ]];
@@ -226,7 +215,6 @@ typedef NS_ENUM(NSInteger, PDTAccessory) {
 }
 
 - (void)configureWithTitle:(NSString *)title
-                  subtitle:(NSString *)subtitle
                      value:(NSString *)value
                       icon:(UIImage *)icon
                  accessory:(PDTAccessory)accessory {
@@ -234,8 +222,6 @@ typedef NS_ENUM(NSInteger, PDTAccessory) {
     _titleLabel.text = title;
     _titleLabel.textColor = PDTPrimaryColor();
     _iconView.tintColor = PDTPrimaryColor();
-    _subtitleLabel.text = subtitle;
-    _subtitleLabel.hidden = subtitle.length == 0;
     _valueLabel.text = value;
     _valueLabel.hidden = value.length == 0;
     _valueLabel.textColor = PDTPrimaryColor();
@@ -327,7 +313,8 @@ static UIView *PDTSectionHeaderViewWithInfo(NSString *title, CGFloat column, voi
         UIButton *info = [UIButton buttonWithType:UIButtonTypeSystem];
         UIImageSymbolConfiguration *symbol =
                 [UIImageSymbolConfiguration configurationWithPointSize:17.0 weight:UIImageSymbolWeightRegular];
-        [info setImage:[UIImage systemImageNamed:@"info.circle" withConfiguration:symbol] forState:UIControlStateNormal];
+        [info setImage:[UIImage systemImageNamed:@"info.circle" withConfiguration:symbol]
+                forState:UIControlStateNormal];
         info.tintColor = PDTInfoColor();
         info.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
         info.accessibilityLabel = [@"About " stringByAppendingString:title];
@@ -338,7 +325,8 @@ static UIView *PDTSectionHeaderViewWithInfo(NSString *title, CGFloat column, voi
         info.translatesAutoresizingMaskIntoConstraints = NO;
         [container addSubview:info];
         [constraints addObjectsFromArray:@[
-            [info.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-(column - kPDTSymbolMargin)],
+            [info.trailingAnchor constraintEqualToAnchor:container.trailingAnchor
+                                                constant:-(column - kPDTSymbolMargin)],
             [info.centerYAnchor constraintEqualToAnchor:label.centerYAnchor constant:-kPDTInfoLift],
             [info.widthAnchor constraintEqualToConstant:44.0],
             [info.heightAnchor constraintEqualToConstant:44.0],
@@ -390,8 +378,8 @@ static void PDTStyleSettingsTable(UITableView *tableView) {
     [tableView registerClass:PDTSettingsCell.class forCellReuseIdentifier:@"PDTSettingsCell"];
 }
 
-// The end of the main page, laid out as in the other Prime tweaks: the height of the link and
-// the middle of its line, then the room around the name and the credit.
+// The end of the main page: the height of the link and the middle of its line, then the room
+// around the name and the credit.
 static const CGFloat kPDTLinkHeight = 44.0;
 static const CGFloat kPDTLinkCenter = 25.0;
 static const CGFloat kPDTCreditGap = 8.0;
@@ -473,7 +461,7 @@ static UIView *PDTCreditFooter(void) {
 @end
 
 // A custom view rather than the system Done item, whose iOS 26 style ignores
-// tintColor and draws a washed-out checkmark. Same glyph as PrimeSenger's.
+// tintColor and draws a washed-out checkmark.
 static UIBarButtonItem *PDTDoneItem(id target, SEL action) {
     UIImageSymbolConfiguration *check =
             [UIImageSymbolConfiguration configurationWithPointSize:17.0 weight:UIImageSymbolWeightSemibold];
@@ -705,7 +693,7 @@ static void PDTSetColoring(PDTLineColoring coloring) {
     [defaults setBool:(coloring == PDTLineColoringRandom) forKey:kPrimeDitThreadRainbowMode];
     if (coloring != PDTLineColoringRandom)
         [defaults setBool:(coloring == PDTLineColoringByDepth) forKey:kPrimeDitThreadDepthCycling];
-    postPrefsUpdatedNotification();
+    PDTPostPrefsChanged();
 }
 
 @interface PDTThreadLinesViewController : UITableViewController
@@ -734,7 +722,6 @@ static void PDTSetColoring(PDTLineColoring coloring) {
     if (indexPath.section == 2) {
         NSInteger index = kPDTPaletteOrder[indexPath.row];
         [cell configureWithTitle:PDTPaletteName(index)
-                        subtitle:nil
                            value:nil
                             icon:nil
                        accessory:(index == PDTCurrentPaletteIndex() ? PDTAccessoryCheck : PDTAccessoryNone)];
@@ -743,7 +730,6 @@ static void PDTSetColoring(PDTLineColoring coloring) {
     }
     if (indexPath.section == 1) {
         [cell configureWithTitle:kPDTColoringTitles[indexPath.row]
-                        subtitle:nil
                            value:nil
                             icon:nil
                        accessory:(indexPath.row == PDTCurrentColoring() ? PDTAccessoryCheck : PDTAccessoryNone)];
@@ -751,13 +737,12 @@ static void PDTSetColoring(PDTLineColoring coloring) {
     }
     if (indexPath.row == 1) {
         [cell configureWithTitle:@"Thickness"
-                        subtitle:nil
                            value:PDTThicknessLabel()
                             icon:nil
                        accessory:PDTAccessoryChevron];
         return cell;
     }
-    [cell configureWithTitle:@"Color lines" subtitle:nil value:nil icon:nil accessory:PDTAccessorySwitch];
+    [cell configureWithTitle:@"Color lines" value:nil icon:nil accessory:PDTAccessorySwitch];
     cell.toggle.on = [NSUserDefaults.standardUserDefaults boolForKey:kPrimeDitThreadLinesEnabled];
     [cell.toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
     return cell;
@@ -765,7 +750,7 @@ static void PDTSetColoring(PDTLineColoring coloring) {
 
 - (void)toggleChanged:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:kPrimeDitThreadLinesEnabled];
-    postPrefsUpdatedNotification();
+    PDTPostPrefsChanged();
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -803,7 +788,7 @@ static void PDTSetColoring(PDTLineColoring coloring) {
     if (indexPath.section == 2) {
         [NSUserDefaults.standardUserDefaults setInteger:kPDTPaletteOrder[indexPath.row]
                                                  forKey:kPrimeDitThreadThemeIndex];
-        postPrefsUpdatedNotification();
+        PDTPostPrefsChanged();
         [tableView reloadData];
     } else if (indexPath.section == 1) {
         [self chooseColoring:(PDTLineColoring)indexPath.row];
@@ -839,7 +824,7 @@ static void PDTSetColoring(PDTLineColoring coloring) {
             [defaults setFloat:value forKey:kPrimeDitThreadLineThickness];
         else
             [defaults removeObjectForKey:kPrimeDitThreadLineThickness];
-        postPrefsUpdatedNotification();
+        PDTPostPrefsChanged();
         [weakSelf.tableView reloadData];
     };
     [sheet addAction:[UIAlertAction actionWithTitle:@"Default"
@@ -913,7 +898,7 @@ static NSString *PDTLeftMenuSummary(void) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     PDTSettingsCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PDTSettingsCell" forIndexPath:indexPath];
     NSString *title = _sections[indexPath.row];
-    [cell configureWithTitle:title subtitle:nil value:nil icon:nil accessory:PDTAccessorySwitch];
+    [cell configureWithTitle:title value:nil icon:nil accessory:PDTAccessorySwitch];
     cell.toggle.on = !PDTLeftMenuSectionHidden(title);
     cell.toggle.tag = indexPath.row;
     [cell.toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
@@ -928,7 +913,7 @@ static NSString *PDTLeftMenuSummary(void) {
     [hidden removeObject:title];
     if (!sender.on) [hidden addObject:title];
     [defaults setObject:hidden forKey:kPrimeDitLeftMenuHidden];
-    postPrefsUpdatedNotification();
+    PDTPostPrefsChanged();
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -1035,7 +1020,8 @@ static NSString *PDTLeftMenuSummary(void) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.row == 0) {
-        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PDTListFieldCell" forIndexPath:indexPath];
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PDTListFieldCell"
+                                                                forIndexPath:indexPath];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         cell.backgroundColor = UIColor.systemBackgroundColor;
         if (_field.superview != cell.contentView) {
@@ -1044,7 +1030,8 @@ static NSString *PDTLeftMenuSummary(void) {
             [cell.contentView addSubview:_field];
             [cell.contentView addSubview:_addButton];
             [NSLayoutConstraint activateConstraints:@[
-                [_field.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:kPDTPlainTextInset],
+                [_field.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor
+                                                     constant:kPDTPlainTextInset],
                 [_field.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
                 [_field.trailingAnchor constraintEqualToAnchor:_addButton.leadingAnchor constant:-8.0],
                 [_addButton.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor
@@ -1058,7 +1045,7 @@ static NSString *PDTLeftMenuSummary(void) {
     }
     NSString *entry = _entries[indexPath.row - 1];
     PDTSettingsCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PDTSettingsCell" forIndexPath:indexPath];
-    [cell configureWithTitle:entry subtitle:nil value:nil icon:nil accessory:PDTAccessoryNone];
+    [cell configureWithTitle:entry value:nil icon:nil accessory:PDTAccessoryNone];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     UIButton *remove = [UIButton buttonWithType:UIButtonTypeSystem];
     UIImageSymbolConfiguration *symbol =
@@ -1142,7 +1129,7 @@ static NSString *PDTLeftMenuSummary(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setObject:[_entries copy] forKey:_listKey];
     [defaults setBool:(_entries.count > 0) forKey:_enabledKey];
-    postPrefsUpdatedNotification();
+    PDTPostPrefsChanged();
 }
 @end
 
@@ -1228,7 +1215,6 @@ static NSString *const kPDTClearCacheMessage =
     PDTSettingsCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PDTSettingsCell" forIndexPath:indexPath];
     NSInteger current = [NSUserDefaults.standardUserDefaults integerForKey:kPrimeDitAutoClearCache];
     [cell configureWithTitle:PDTAutoClearName(indexPath.row)
-                    subtitle:nil
                        value:nil
                         icon:nil
                    accessory:(indexPath.row == current ? PDTAccessoryCheck : PDTAccessoryNone)];
@@ -1315,7 +1301,6 @@ static NSString *const kPDTClearCacheMessage =
     if (item == 3)
         value = PDTAutoClearName([NSUserDefaults.standardUserDefaults integerForKey:kPrimeDitAutoClearCache]);
     [cell configureWithTitle:titles[item]
-                    subtitle:nil
                        value:value
                         icon:PDTRowIcon(@[ icons[item] ])
                    accessory:(item == 3 ? PDTAccessoryChevron : PDTAccessoryNone)];
@@ -1335,7 +1320,8 @@ static NSString *const kPDTClearCacheMessage =
         if (!strongSelf) return;
         PDTPresentHelpSheet(strongSelf, @"Cache", @[
             PDTHelp(@"Clear cache",
-                    @"Deletes the images, videos and feed data Reddit keeps on the phone; your login and settings stay.",
+                    @"Deletes the images, videos and feed data Reddit keeps on the phone; "
+                    @"your login and settings stay.",
                     PDTRowIcon(@[ @"rpl3/delete" ])),
             PDTHelp(@"Auto-clear", @"Clears the cache when Reddit starts, at the interval you pick.",
                     PDTRowIcon(@[ @"rpl3/clock" ])),
@@ -1397,7 +1383,7 @@ static NSString *const kPDTClearCacheMessage =
             applied++;
         }
     }
-    postPrefsUpdatedNotification();
+    PDTPostPrefsChanged();
     PDTCOMPAT_ACTED(PDTCompatBackup, @"Imported %lu settings", (unsigned long)applied);
     PDTPresentAlert(self, @"Settings imported",
                     [NSString stringWithFormat:@"%lu settings applied.", (unsigned long)applied]);
@@ -1450,8 +1436,7 @@ static NSString *const kPDTClearCacheMessage =
                                             handler:^(UIAlertAction *action) {
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         for (NSString *key in PDTConfigKeys()) [defaults removeObjectForKey:key];
-        [defaults setBool:YES forKey:kPrimeDitPromoted];
-        postPrefsUpdatedNotification();
+        PDTPostPrefsChanged();
         PDTCOMPAT_ACTED(PDTCompatBackup, @"Reset to defaults");
         if (weakSelf) PDTPresentAlert(weakSelf, @"Settings reset", @"Every option is back to its default.");
     }]];
@@ -1513,10 +1498,6 @@ static UIImage *PDTVerdictSymbol(PDTVerdict verdict) {
         case PDTVerdictBroken: return PDTSymbol(@"xmark.circle");
         default: return PDTSymbol(@"circle.dashed");
     }
-}
-
-static NSString *PDTProblemsText(NSUInteger count) {
-    return [NSString stringWithFormat:@"%lu problem%@", (unsigned long)count, count == 1 ? @"" : @"s"];
 }
 
 // "today", or the day as "Oct 23".
@@ -1582,7 +1563,7 @@ static UILabel *PDTCenteredLine(NSString *text, UIFont *font, UIColor *color) {
     if (broken > 0) {
         tone = UIColor.systemRedColor;
         symbol = @"xmark";
-        verdict = [NSString stringWithFormat:@"%@ with Reddit %@", PDTProblemsText(broken), version];
+        verdict = [NSString stringWithFormat:@"%@ with Reddit %@", PDTCompatProblemsText(broken), version];
     } else if (PDTProofCheckIsDue()) {
         tone = UIColor.systemOrangeColor;
         symbol = @"exclamationmark";
@@ -1817,9 +1798,11 @@ static CGFloat PDTPlaceLine(UILabel *line, CGFloat top, CGFloat room) {
     NSString *version = PDTRedditVersion();
     switch (self.verdict) {
         case PDTVerdictWorking: return [NSString stringWithFormat:@"Options seen working on Reddit %@.", version];
-        case PDTVerdictBroken: return [NSString stringWithFormat:@"Options that stopped working on Reddit %@.", version];
+        case PDTVerdictBroken:
+            return [NSString stringWithFormat:@"Options that stopped working on Reddit %@.", version];
         default:
-            return [NSString stringWithFormat:@"Options not seen yet on Reddit %@. The check proves them, or normal use.",
+            return [NSString stringWithFormat:@"Options not seen yet on Reddit %@. "
+                                              @"The check proves them, or normal use.",
                                               version];
     }
 }
@@ -1830,7 +1813,7 @@ static CGFloat PDTPlaceLine(UILabel *line, CGFloat top, CGFloat room) {
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     PDTStyleSettingsTable(self.tableView);
     [self.tableView registerClass:PDTResultCell.class forCellReuseIdentifier:@"PDTResultCell"];
-    self.tableView.estimatedRowHeight = kPDTRowHeightWithSubtitle;
+    self.tableView.estimatedRowHeight = 64.0;
     // In the order of the settings.
     NSMutableArray<NSString *> *sections = [NSMutableArray array];
     NSMutableArray<NSMutableArray<PDTCheckResult *> *> *rows = [NSMutableArray array];
@@ -1953,14 +1936,13 @@ static CGFloat PDTPlaceLine(UILabel *line, CGFloat top, CGFloat room) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     PDTSettingsCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PDTSettingsCell" forIndexPath:indexPath];
     if (indexPath.section == 1) {
-        [cell configureWithTitle:@"Clear all" subtitle:nil value:nil icon:PDTSymbol(@"trash") accessory:PDTAccessoryNone];
+        [cell configureWithTitle:@"Clear all" value:nil icon:PDTSymbol(@"trash") accessory:PDTAccessoryNone];
         [cell setTitleColor:PDTDestructiveColor()];
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         return cell;
     }
     if (indexPath.row == (NSInteger)_lists.count) {
         [cell configureWithTitle:@"Copy report"
-                        subtitle:nil
                            value:_copied ? @"Copied" : nil
                             icon:PDTSymbol(@"doc.on.doc")
                        accessory:PDTAccessoryNone];
@@ -1971,7 +1953,6 @@ static CGFloat PDTPlaceLine(UILabel *line, CGFloat top, CGFloat room) {
     PDTVerdict verdict = (PDTVerdict)_lists[indexPath.row].integerValue;
     NSUInteger count = PDTCheckCount(_results, verdict);
     [cell configureWithTitle:PDTVerdictName(verdict)
-                    subtitle:nil
                        value:[NSString stringWithFormat:@"%lu", (unsigned long)count]
                         icon:PDTVerdictSymbol(verdict)
                    accessory:count ? PDTAccessoryChevron : PDTAccessoryNone];
@@ -2044,7 +2025,6 @@ static CGFloat PDTPlaceLine(UILabel *line, CGFloat top, CGFloat room) {
                                               style:UIAlertActionStyleDestructive
                                             handler:^(UIAlertAction *action) {
         PDTProofClear();
-        [[PDTDataPathTracker shared] reset];
         PDTTourSchedule();
         [NSUserDefaults.standardUserDefaults synchronize];
         exit(0);
@@ -2058,7 +2038,6 @@ static CGFloat PDTPlaceLine(UILabel *line, CGFloat top, CGFloat room) {
 
 @interface PDTRow : NSObject
 @property(nonatomic, copy) NSString *title;
-@property(nonatomic, copy) NSString *subtitle;
 @property(nonatomic, copy) NSString *value;
 @property(nonatomic, copy) NSArray<NSString *> *icons;
 @property(nonatomic, copy) NSString *key;
@@ -2072,11 +2051,10 @@ static CGFloat PDTPlaceLine(UILabel *line, CGFloat top, CGFloat room) {
 
 // Filter rows read ON = shown and store the inverse ("hide"); behavior rows
 // store what the switch shows. `fallback` is the stored value when unset.
-static PDTRow *PDTToggleRow(NSString *title, NSString *subtitle, NSArray<NSString *> *icons, NSString *key,
-                            BOOL shownWhenOn, BOOL fallback) {
+static PDTRow *PDTToggleRow(NSString *title, NSArray<NSString *> *icons, NSString *key, BOOL shownWhenOn,
+                            BOOL fallback) {
     PDTRow *row = [[PDTRow alloc] init];
     row.title = title;
-    row.subtitle = subtitle;
     row.icons = icons;
     row.key = key;
     row.shownWhenOn = shownWhenOn;
@@ -2084,11 +2062,9 @@ static PDTRow *PDTToggleRow(NSString *title, NSString *subtitle, NSArray<NSStrin
     return row;
 }
 
-static PDTRow *PDTLinkRow(NSString *title, NSString *subtitle, NSString *value, NSArray<NSString *> *icons,
-                          SEL action) {
+static PDTRow *PDTLinkRow(NSString *title, NSString *value, NSArray<NSString *> *icons, SEL action) {
     PDTRow *row = [[PDTRow alloc] init];
     row.title = title;
-    row.subtitle = subtitle;
     row.value = value;
     row.icons = icons;
     row.action = action;
@@ -2123,6 +2099,8 @@ static char kPDTSectionsKey;
 
 static NSString *const kPDTHomeTabsHelp = @"For You and Following. Off, both come together in one Home feed, "
                                           @"from the next time you open Reddit.";
+static NSString *const kPDTRecommendedHelp = @"Posts Reddit adds from communities you don\u2019t follow, "
+                                             @"like \u201CBecause you visited\u2026\u201D.";
 static NSString *const kPDTSuggestionCardsHelp = @"Cards between posts: related posts, trending topics, AMAs, "
                                                  @"chat channels, news and prompts to post or comment.";
 static NSString *const kPDTNagsHelp =
@@ -2133,19 +2111,19 @@ static NSString *const kPDTNagsHelp =
 // happen. Help names a row by its key and adds one sentence for the info sheet.
 static NSArray *PDTBuildMainSections(void) {
     NSMutableArray *tools = [NSMutableArray
-            arrayWithObject:PDTLinkRow(@"Backup & reset", nil, nil, @[ @"rpl3/backup", @"rpl3/archive" ],
+            arrayWithObject:PDTLinkRow(@"Backup & reset", nil, @[ @"rpl3/backup", @"rpl3/archive" ],
                                        @selector(pdOpenBackup))];
     NSMutableArray *toolsHelp = [NSMutableArray array];
 #if PRIMEDIT_DEBUG
-    [tools addObject:PDTToggleRow(@"Record activity", nil, @[ @"rpl3/radar" ], kPrimeDitRecordActivity, NO, NO)];
+    [tools addObject:PDTToggleRow(@"Record activity", @[ @"rpl3/radar" ], kPrimeDitRecordActivity, NO, NO)];
     [toolsHelp addObject:@[
         kPrimeDitRecordActivity, @"Shows the diagnostic button and keeps a detailed log. The check runs without it."
     ]];
 #endif
-    [tools addObject:PDTToggleRow(@"FLEX explorer", nil, @[ @"rpl3/bug" ], kPrimeDitFlexExplorer, NO, NO)];
+    [tools addObject:PDTToggleRow(@"FLEX explorer", @[ @"rpl3/bug" ], kPrimeDitFlexExplorer, NO, NO)];
     [toolsHelp addObject:@[ kPrimeDitFlexExplorer, @"A developer tool that inspects the screen." ]];
 #if PRIMEDIT_DEBUG
-    [tools addObject:PDTLinkRow(@"Compatibility", nil, PDTCompatStatusText(), @[ @"rpl3/verified" ],
+    [tools addObject:PDTLinkRow(@"Compatibility", PDTCompatStatusText(), @[ @"rpl3/verified" ],
                                 @selector(pdOpenCompatibility))];
     [toolsHelp addObject:@[
         @"Compatibility", @"Whether every option still works on this version of Reddit, with a check that finds out."
@@ -2155,27 +2133,22 @@ static NSArray *PDTBuildMainSections(void) {
         @{
             @"title" : @"Feed",
             @"rows" : @[
-                PDTToggleRow(@"Home tabs", nil, @[ @"rpl3/home" ], kPrimeDitHomeTabsDisabled, YES, YES),
-                PDTToggleRow(@"Promoted", nil, @[ @"rpl3/ad" ], kPrimeDitPromoted, YES, YES),
-                PDTToggleRow(@"Recommended", nil, @[ @"rpl3/star" ], kPrimeDitRecommended, YES, NO),
-                PDTToggleRow(@"Community recommendations", nil, @[ @"rpl3/communities" ],
+                PDTToggleRow(@"Home tabs", @[ @"rpl3/home" ], kPrimeDitHomeTabsDisabled, YES, YES),
+                PDTToggleRow(@"Promoted", @[ @"rpl3/ad" ], kPrimeDitPromoted, YES, YES),
+                PDTToggleRow(@"Recommended", @[ @"rpl3/star" ], kPrimeDitRecommended, YES, NO),
+                PDTToggleRow(@"Community recommendations", @[ @"rpl3/communities" ],
                              kPrimeDitRecommendationCarousels, YES, NO),
-                PDTToggleRow(@"Suggestion cards", nil, @[ @"rpl3/card" ], kPrimeDitExtraFeedCards, YES, NO),
-                PDTToggleRow(@"AI answers & summaries", nil, @[ @"rpl3/answers", @"rpl3/ai" ], kPrimeDitAIBoxes, YES,
-                             NO),
-                PDTToggleRow(@"Shopping", nil, @[ @"rpl3/cart" ], kPrimeDitShopping, YES, NO),
-                PDTToggleRow(@"Games", nil, @[ @"rpl3/gameController" ], kPrimeDitGameCards, YES, NO),
-                PDTToggleRow(@"NSFW", nil, @[ @"rpl3/nsfw" ], kPrimeDitNSFW, YES, NO),
-                PDTToggleRow(@"Spoilers", nil, @[ @"rpl3/hide", @"rpl3/caution" ], kPrimeDitSpoilers, YES, NO),
-                PDTToggleRow(@"Visited posts", nil, @[ @"rpl3/show", @"rpl3/clock" ], kPrimeDitHideVisitedPosts, YES,
-                             NO),
+                PDTToggleRow(@"Suggestion cards", @[ @"rpl3/card" ], kPrimeDitExtraFeedCards, YES, NO),
+                PDTToggleRow(@"AI answers & summaries", @[ @"rpl3/answers", @"rpl3/ai" ], kPrimeDitAIBoxes, YES, NO),
+                PDTToggleRow(@"Shopping", @[ @"rpl3/cart" ], kPrimeDitShopping, YES, NO),
+                PDTToggleRow(@"Games", @[ @"rpl3/gameController" ], kPrimeDitGameCards, YES, NO),
+                PDTToggleRow(@"NSFW", @[ @"rpl3/nsfw" ], kPrimeDitNSFW, YES, NO),
+                PDTToggleRow(@"Spoilers", @[ @"rpl3/hide", @"rpl3/caution" ], kPrimeDitSpoilers, YES, NO),
+                PDTToggleRow(@"Visited posts", @[ @"rpl3/show", @"rpl3/clock" ], kPrimeDitHideVisitedPosts, YES, NO),
               ],
             @"help" : @[
                 @[ kPrimeDitHomeTabsDisabled, kPDTHomeTabsHelp ],
-                @[
-                    kPrimeDitRecommended,
-                    @"Posts Reddit adds from communities you don\u2019t follow, like \u201CBecause you visited\u2026\u201D."
-                  ],
+                @[ kPrimeDitRecommended, kPDTRecommendedHelp ],
                 @[ kPrimeDitExtraFeedCards, kPDTSuggestionCardsHelp ],
                 @[
                     kPrimeDitAIBoxes,
@@ -2189,30 +2162,28 @@ static NSArray *PDTBuildMainSections(void) {
         @{
             @"title" : @"Filter lists",
             @"rows" : @[
-                PDTLinkRow(@"Keywords", nil, PDTListValue(kPrimeDitKeywords), @[ @"rpl3/keyword" ],
+                PDTLinkRow(@"Keywords", PDTListValue(kPrimeDitKeywords), @[ @"rpl3/keyword" ],
                            @selector(pdEditKeywords)),
-                PDTLinkRow(@"Subreddits", nil, PDTListValue(kPrimeDitSubreddits), @[ @"rpl3/community" ],
+                PDTLinkRow(@"Subreddits", PDTListValue(kPrimeDitSubreddits), @[ @"rpl3/community" ],
                            @selector(pdEditSubreddits)),
-                PDTLinkRow(@"Muted users", nil, PDTListValue(kPrimeDitMutedUsers), @[ @"rpl3/block" ],
+                PDTLinkRow(@"Muted users", PDTListValue(kPrimeDitMutedUsers), @[ @"rpl3/block" ],
                            @selector(pdEditMutedUsers)),
               ]
         },
         @{
             @"title" : @"Posts & comments",
             @"rows" : @[
-                PDTToggleRow(@"Awards", nil, @[ @"rpl3/award" ], kPrimeDitAwards, YES, NO),
-                PDTToggleRow(@"Counts", nil, @[ @"rpl3/upvote" ], kPrimeDitScores, YES, NO),
+                PDTToggleRow(@"Awards", @[ @"rpl3/award" ], kPrimeDitAwards, YES, NO),
+                PDTToggleRow(@"Counts", @[ @"rpl3/upvote" ], kPrimeDitScores, YES, NO),
               ],
             @"help" : @[ @[ kPrimeDitScores, @"Votes, shares and reposts on posts and comments." ] ],
         },
         @{
             @"title" : @"Comments",
             @"rows" : @[
-                PDTToggleRow(@"Deleted & removed comments", nil, @[ @"rpl3/delete" ], kPrimeDitRemovedComments, YES,
-                             NO),
-                PDTToggleRow(@"Collapse AutoMod comments", nil, @[ @"rpl3/autoMod" ], kPrimeDitAutoCollapseAutoMod, NO,
-                             NO),
-                PDTLinkRow(@"Comment thread lines", nil, PDTThreadLinesSummary(), @[ @"rpl3/branch", @"rpl3/comment" ],
+                PDTToggleRow(@"Deleted & removed comments", @[ @"rpl3/delete" ], kPrimeDitRemovedComments, YES, NO),
+                PDTToggleRow(@"Collapse AutoMod comments", @[ @"rpl3/autoMod" ], kPrimeDitAutoCollapseAutoMod, NO, NO),
+                PDTLinkRow(@"Comment thread lines", PDTThreadLinesSummary(), @[ @"rpl3/branch", @"rpl3/comment" ],
                            @selector(pdOpenThreadLines)),
               ],
             @"help" : @[ @[
@@ -2222,21 +2193,21 @@ static NSArray *PDTBuildMainSections(void) {
         @{
             @"title" : @"Interface",
             @"rows" : @[
-                PDTToggleRow(@"Pop-ups & nudges", nil, @[ @"rpl3/lightbulb" ], kPrimeDitHideNags, YES, NO),
-                PDTLinkRow(@"Left menu", nil, PDTLeftMenuSummary(), @[ @"rpl3/menu" ], @selector(pdOpenLeftMenu)),
+                PDTToggleRow(@"Pop-ups & nudges", @[ @"rpl3/lightbulb" ], kPrimeDitHideNags, YES, NO),
+                PDTLinkRow(@"Left menu", PDTLeftMenuSummary(), @[ @"rpl3/menu" ], @selector(pdOpenLeftMenu)),
               ],
             @"help" : @[ @[ kPrimeDitHideNags, kPDTNagsHelp ] ],
         },
         @{
             @"title" : @"Tabs",
             @"rows" : @[
-                PDTToggleRow(@"Chat tab", nil, @[ @"rpl3/chat", @"rpl3/message" ], kPrimeDitChatTabDisabled, YES, YES),
-                PDTToggleRow(@"Games tab", nil, @[ @"rpl3/gameController" ], kPrimeDitGamesTabDisabled, YES, NO),
-                PDTLinkRow(@"Launch tab", nil, PDTLaunchTabName(), @[ @"rpl3/rocket", @"rpl3/home" ],
+                PDTToggleRow(@"Chat tab", @[ @"rpl3/chat", @"rpl3/message" ], kPrimeDitChatTabDisabled, YES, YES),
+                PDTToggleRow(@"Games tab", @[ @"rpl3/gameController" ], kPrimeDitGamesTabDisabled, YES, NO),
+                PDTLinkRow(@"Launch tab", PDTLaunchTabName(), @[ @"rpl3/rocket", @"rpl3/home" ],
                            @selector(pdChooseLaunchTab)),
-                PDTToggleRow(@"Account switcher", nil, @[ @"rpl3/users", @"rpl3/user" ], kPrimeDitProfileAccountSwitcher, NO,
+                PDTToggleRow(@"Account switcher", @[ @"rpl3/users", @"rpl3/user" ], kPrimeDitProfileAccountSwitcher, NO,
                              YES),
-                PDTToggleRow(@"Compact tab bar", nil, @[ @"rpl3/collapseRight" ], kPrimeDitKeepTabBarExpanded, YES, NO),
+                PDTToggleRow(@"Compact tab bar", @[ @"rpl3/collapseRight" ], kPrimeDitKeepTabBarExpanded, YES, NO),
               ],
             @"help" : @[
                 @[ kPrimeDitChatTabDisabled, @"Chat gets its own tab; Inbox keeps your notifications." ],
@@ -2247,10 +2218,10 @@ static NSArray *PDTBuildMainSections(void) {
         @{
             @"title" : @"Refresh",
             @"rows" : @[
-                PDTToggleRow(@"Remember Home position", nil, @[ @"rpl3/pin", @"rpl3/home" ],
+                PDTToggleRow(@"Remember Home position", @[ @"rpl3/pin", @"rpl3/home" ],
                              kPrimeDitKeepFeedOnTabReturn, NO, NO),
-                PDTToggleRow(@"Confirm Home refresh", nil, @[ @"rpl3/refresh" ], kPrimeDitConfirmHomeRefresh, NO, NO),
-                PDTToggleRow(@"Confirm pull to refresh", nil, @[ @"rpl3/swipeDown", @"rpl3/refresh" ],
+                PDTToggleRow(@"Confirm Home refresh", @[ @"rpl3/refresh" ], kPrimeDitConfirmHomeRefresh, NO, NO),
+                PDTToggleRow(@"Confirm pull to refresh", @[ @"rpl3/swipeDown", @"rpl3/refresh" ],
                              kPrimeDitConfirmPullToRefresh, NO, NO),
               ],
             @"help" : @[
@@ -2305,7 +2276,6 @@ static NSArray *PDTBuildMainSections(void) {
     PDTRow *row = [self pdRowAtIndexPath:indexPath];
     BOOL isToggle = row.key != nil;
     [cell configureWithTitle:row.title
-                    subtitle:row.subtitle
                        value:row.value
                         icon:PDTRowIcon(row.icons)
                    accessory:(isToggle ? PDTAccessorySwitch : PDTAccessoryChevron)];
@@ -2321,7 +2291,7 @@ static NSArray *PDTBuildMainSections(void) {
 }
 %new
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return [self pdRowAtIndexPath:indexPath].subtitle.length ? kPDTRowHeightWithSubtitle : kPDTRowHeight;
+    return kPDTRowHeight;
 }
 %new
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
@@ -2391,7 +2361,7 @@ static NSArray *PDTBuildMainSections(void) {
 - (void)pdShowHowItWorks {
     PDTPresentHelpSheet(self, @"How it works", @[
         PDTHelp(@"Switches",
-                @"On means you have what the switch names; off means you don't. "
+                @"On means you have what the switch names; off means you don\u2019t. "
                 @"With Promoted off, promoted posts no longer show in your feed.",
                 PDTSymbol(@"switch.2")),
         PDTHelp(@"Info buttons", @"The info button next to a section title explains each switch in that section.",
@@ -2410,7 +2380,7 @@ static NSArray *PDTBuildMainSections(void) {
     PDTRow *row = [self pdRowAtIndexPath:[NSIndexPath indexPathForRow:sender.tag % 100 inSection:sender.tag / 100]];
     if (!row.key) return;
     [NSUserDefaults.standardUserDefaults setBool:(row.shownWhenOn ? !sender.on : sender.on) forKey:row.key];
-    postPrefsUpdatedNotification();
+    PDTPostPrefsChanged();
 }
 %new
 - (void)pdPushController:(UIViewController *)controller {
@@ -2451,7 +2421,7 @@ static NSArray *PDTBuildMainSections(void) {
                                                   style:UIAlertActionStyleDefault
                                                 handler:^(UIAlertAction *action) {
             [NSUserDefaults.standardUserDefaults setInteger:i forKey:kPrimeDitLaunchTab];
-            postPrefsUpdatedNotification();
+            PDTPostPrefsChanged();
             [weakSelf pdRebuildSections];
         }]];
     }

@@ -1,8 +1,4 @@
 #import <UIKit/UIKit.h>
-#import <dlfcn.h>
-#import <mach-o/dyld.h>
-#import <objc/runtime.h>
-#import <CoreFoundation/CoreFoundation.h>
 #import "PDTPreferences.h"
 #import "PDTDataPaths.h"
 #import "PDTCompatibility.h"
@@ -10,10 +6,9 @@
 #import "PDTHomeFeed.h"
 #import "PDTTabs.h"
 #import "PDTRefresh.h"
-#import "PDTProbe.h"
 
 // GraphQL operations that never carry feed content.
-static NSSet<NSString *> *ignoredOperationsSet;
+static NSSet<NSString *> *gIgnoredOperations;
 
 // Feed-unit type matching (recommendation carousels, suggestion cards, AI answer boxes,
 // shopping and game cards), with type names as of Reddit 2026.50.
@@ -30,7 +25,7 @@ static PDTCompatOption PDTFeedUnitDropReason(id nodeObj, PrimeDitPrefs prefs) {
 
     if (prefs.recommendationCarousels &&
             PDTTypeNameContainsAny(typeName, @[ @"CommunityRecommendation", @"RecommendationCarousel",
-                                               @"RelatedCommunit", @"CarouselCommunityRecommendations" ]))
+                                               @"RelatedCommunit" ]))
         return PDTCompatCommunityRecs;
     if (prefs.extraFeedCards &&
             PDTTypeNameContainsAny(typeName, @[ @"RelatedPostsFeedUnit", @"SearchTrendingFeedUnit",
@@ -254,8 +249,8 @@ static PDTCompatOption PDTDropReasonForNode(NSDictionary *node, PrimeDitPrefs pr
 
 // A filtered post or comment nested under one of these keys removes its container.
 static NSString *const kPDTPropagationKeys[] = { @"node", @"comment", @"post", @"postInfo", @"commentInfo" };
-static NSString *const kPDTAdArrayKeys[] = { @"commentsPageAds", @"commentTreeAds", @"pdpCommentsAds",
-                                            @"PdpCommentsAds", @"blankAdPosts" };
+// The list of ads that go between the comments of a post.
+static NSString *const kPDTCommentAds = @"pdpCommentsAds";
 
 static PDTCompatOption PDTSubtreeDropReason(id obj, PrimeDitPrefs prefs, BOOL homeFeed, int depth) {
     if (depth > 3 || ![obj isKindOfClass:NSDictionary.class]) return PDTCompatOptionNone;
@@ -280,15 +275,9 @@ static BOOL PDTAnyDropEnabled(PrimeDitPrefs prefs) {
            prefs.removedComments || prefs.keywordsEnabled || prefs.subredditsEnabled || prefs.mutedUsers;
 }
 
-static BOOL PDTIsHomeFeedRequest(NSString *operationName, NSString *body) {
-    static NSString *const names[] = { @"HomeFeedElements", @"HomeFeedSdui", @"HomeFeedSduiQuery",
-                                       @"HomeFeedSduiBgQuery", @"HomeFeedWithDefer",
-                                       @"HomeFeedWithDeferQuery", @"ios_home_feed_defer_query" };
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-        if ([operationName isEqualToString:names[i]]) return YES;
-        if (body && [body containsString:names[i]]) return YES;
-    }
-    return NO;
+// A page of Home, in any of the ways Reddit asks for it, or of its Following tab.
+static BOOL PDTIsHomeFeedRequest(NSString *operation) {
+    return [operation hasPrefix:@"HomeFeed"] || [operation isEqualToString:@"FollowingFeed"];
 }
 
 // Where the big feeds keep their cards: Home, also fetched ahead, its Following tab, and Popular.
@@ -330,16 +319,14 @@ static void PDTWalkJSON(id value, PrimeDitPrefs prefs, BOOL homeFeed, NSString *
 
     if ([value isKindOfClass:NSMutableDictionary.class]) {
         NSMutableDictionary *dict = value;
-        for (size_t i = 0; i < sizeof(kPDTAdArrayKeys) / sizeof(kPDTAdArrayKeys[0]); i++) {
-            NSArray *ads = dict[kPDTAdArrayKeys[i]];
-            if (![ads isKindOfClass:NSArray.class]) continue;
-            NSString *adPlace = [kPDTAdArrayKeys[i] isEqualToString:@"blankAdPosts"] ? @"feed" : @"post page";
-            if (!prefs.promoted) {
-                if (ads.count) PDTCOMPAT_READY_ON(PDTCompatPromoted, adPlace);
-                continue;
+        NSArray *ads = dict[kPDTCommentAds];
+        if ([ads isKindOfClass:NSArray.class] && ads.count) {
+            if (prefs.promoted) {
+                PDTCOMPAT_ACTED_ON(PDTCompatPromoted, @"post page", @"Comment ads cleared");
+                dict[kPDTCommentAds] = [NSMutableArray array];
+            } else {
+                PDTCOMPAT_READY_ON(PDTCompatPromoted, @"post page");
             }
-            if (ads.count) PDTCOMPAT_ACTED_ON(PDTCompatPromoted, adPlace, @"%@ cleared", kPDTAdArrayKeys[i]);
-            dict[kPDTAdArrayKeys[i]] = [NSMutableArray array];
         }
         for (id child in dict.allValues) PDTWalkJSON(child, prefs, homeFeed, place, depth + 1);
         return;
@@ -372,7 +359,8 @@ static void PDTWalkJSON(id value, PrimeDitPrefs prefs, BOOL homeFeed, NSString *
             NSDictionary *entry = el;
             id node = entry[@"node"];
             NSDictionary *comment = [node isKindOfClass:NSDictionary.class] ? node : entry;
-            NSString *parent = PDTNormalizedCommentID(entry[@"parentId"]) ?: PDTNormalizedCommentID(comment[@"parentId"]);
+            NSString *parent =
+                    PDTNormalizedCommentID(entry[@"parentId"]) ?: PDTNormalizedCommentID(comment[@"parentId"]);
             if (parent && [mutedIDs containsObject:parent]) {
                 PDTCOMPAT_ACTED(PDTCompatMutedUsers, @"Reply to a muted user");
                 return NO;
@@ -418,7 +406,7 @@ static void PDTApplyCounts(NSMutableDictionary *node, PrimeDitPrefs prefs, NSStr
     PDTCOMPAT_ACTED(PDTCompatCounts, @"%@", node[@"__typename"]);
 }
 
-static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString *place) {
+static void PDTFilterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString *place) {
     if (![node isKindOfClass:NSMutableDictionary.class]) return;
 
     // Only dictionaries with a string __typename are handled.
@@ -429,13 +417,11 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString 
         PDTApplyAwards(node, prefs, @"posts");
         PDTApplyCounts(node, prefs, @"posts");
         if (prefs.nsfw && [node[@"isNsfw"] boolValue]) node[@"isHidden"] = @YES;
-    }
-    else if ([typeName isEqualToString:@"PostPreviewComponent"]) {
+    } else if ([typeName isEqualToString:@"PostPreviewComponent"]) {
         // Reddit 2026.50's other card for a post, which holds the post itself.
         if (PDTRecommendation(node)) PDTCOMPAT_READY(PDTCompatRecommended);
-        filterNode(node[@"post"], prefs, place);
-    }
-    else if ([typeName isEqualToString:@"Comment"]) {
+        PDTFilterNode(node[@"post"], prefs, place);
+    } else if ([typeName isEqualToString:@"Comment"]) {
         PDTApplyAwards(node, prefs, @"comments");
         PDTApplyCounts(node, prefs, @"comments");
         PDTCOMPAT_REACHED(PDTCompatAutoMod, @"comments");
@@ -449,8 +435,7 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString 
                 PDTCOMPAT_READY(PDTCompatAutoMod);
             }
         }
-    }
-    else if ([typeName isEqualToString:@"CellGroup"]) {
+    } else if ([typeName isEqualToString:@"CellGroup"]) {
         // Promoted: a cell group carrying an ad payload is emptied.
         if ([node[@"adPayload"] isKindOfClass:NSDictionary.class]) {
             if (prefs.promoted) {
@@ -479,8 +464,7 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString 
                     PDTApplyCounts(cell, prefs, @"action cells");
             }
         }
-    }
-    else if ([typeName isEqualToString:@"AdPost"]) {
+    } else if ([typeName isEqualToString:@"AdPost"]) {
         if (prefs.promoted) {
             node[@"isHidden"] = @YES;
             PDTCOMPAT_ACTED_ON(PDTCompatPromoted, place, @"AdPost hidden");
@@ -492,7 +476,7 @@ static void filterNode(NSMutableDictionary *node, PrimeDitPrefs prefs, NSString 
 
 // Schema-agnostic filtering for unknown operations, and the fallback when a known
 // operation's fixed address no longer resolves after a Reddit update.
-static void filterGenericResponse(NSMutableDictionary *json, PrimeDitPrefs prefs, NSString *place) {
+static void PDTFilterGenericResponse(NSMutableDictionary *json, PrimeDitPrefs prefs, NSString *place) {
     if (![json[@"data"] isKindOfClass:NSDictionary.class]) return;
 
     NSDictionary *dataDict = json[@"data"];
@@ -505,7 +489,7 @@ static void filterGenericResponse(NSMutableDictionary *json, PrimeDitPrefs prefs
             id edges = [child isKindOfClass:NSDictionary.class] ? ((NSDictionary *)child)[@"edges"] : nil;
             if (![edges isKindOfClass:NSArray.class]) continue;
             for (NSMutableDictionary *edge in (NSArray *)edges)
-                if ([edge isKindOfClass:NSDictionary.class]) filterNode(edge[@"node"], prefs, place);
+                if ([edge isKindOfClass:NSDictionary.class]) PDTFilterNode(edge[@"node"], prefs, place);
         }
 
         id commentForest = rootDict[@"commentForest"];
@@ -514,18 +498,9 @@ static void filterGenericResponse(NSMutableDictionary *json, PrimeDitPrefs prefs
             if ([trees isKindOfClass:NSArray.class]) {
                 for (NSMutableDictionary *tree in (NSArray *)trees)
                     if ([tree isKindOfClass:NSDictionary.class])
-                        filterNode(tree[@"node"], prefs, place);
+                        PDTFilterNode(tree[@"node"], prefs, place);
             }
         }
-
-        if (prefs.promoted && rootDict[@"commentsPageAds"])
-            rootDict[@"commentsPageAds"] = @[];
-
-        if (prefs.promoted && rootDict[@"commentTreeAds"])
-            rootDict[@"commentTreeAds"] = @[];
-
-        if (prefs.promoted && rootDict[@"pdpCommentsAds"])
-            rootDict[@"pdpCommentsAds"] = @[];
 
         if (rootDict[@"recommendations"] && prefs.recommended) {
             rootDict[@"recommendations"] = @[];
@@ -537,7 +512,7 @@ static void filterGenericResponse(NSMutableDictionary *json, PrimeDitPrefs prefs
 
     } else if ([root isKindOfClass:NSArray.class]) {
         for (NSMutableDictionary *node in (NSArray *)root)
-            filterNode(node, prefs, place);
+            PDTFilterNode(node, prefs, place);
     }
 }
 
@@ -690,6 +665,26 @@ static void PDTCompatInspectAnswer(NSString *operation, id json, PrimeDitPrefs p
     } while (0)
 #endif
 
+// The operation a request asks for, from its body or its address.
+static NSString *PDTOperationName(NSURLRequest *request) {
+    static NSRegularExpression *named = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // Reads the name without parsing the whole body.
+        named = [NSRegularExpression
+                regularExpressionWithPattern:@"\"(?:operationName|id)\"\\s*:\\s*\"([^\"]+)\"" options:0 error:nil];
+    });
+    if (request.HTTPBody) {
+        NSString *body = [[NSString alloc] initWithData:request.HTTPBody encoding:NSUTF8StringEncoding] ?: @"";
+        NSTextCheckingResult *match = [named firstMatchInString:body options:0 range:NSMakeRange(0, body.length)];
+        return match ? [body substringWithRange:[match rangeAtIndex:1]] : @"Unknown";
+    }
+    static NSString *const mark = @"operationName=";
+    for (NSString *part in [request.URL.query componentsSeparatedByString:@"&"])
+        if ([part hasPrefix:mark]) return [part substringFromIndex:mark.length];
+    return @"Unknown";
+}
+
 %hook NSURLSession
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
                             completionHandler:(void (^)(NSData *data, NSURLResponse *response,
@@ -699,50 +694,20 @@ static void PDTCompatInspectAnswer(NSString *operation, id json, PrimeDitPrefs p
         return %orig;
     if (PDTIsFollowingRequest(request)) return %orig;
 
-    // Prevent crashes if the underlying method passed a nil completion handler
-    if (!completionHandler) {
-        return %orig;
-    }
+    // Without a handler, nobody waits for the answer.
+    if (!completionHandler) return %orig;
 
     void (^newCompletionHandler)(NSData *, NSURLResponse *, NSError *) =
             ^(NSData *data, NSURLResponse *response, NSError *error) {
                 // Errors and empty payloads pass through untouched.
                 if (error || !data || data.length == 0) return completionHandler(data, response, error);
 
-                // Operation name, from the request body or the URL query.
-                NSString *operationName = @"Unknown";
-
-                NSString *bodyString = nil;
-                if (request.HTTPBody) {
-                    bodyString = [[NSString alloc] initWithData:request.HTTPBody encoding:NSUTF8StringEncoding];
-                    if (bodyString) {
-                        // A regex reads the name without parsing the whole body.
-                        NSRegularExpression *regex =
-                            [NSRegularExpression regularExpressionWithPattern:@"\"(?:operationName|id)\"\\s*:\\s*\"([^\"]+)\""
-                                                                      options:0
-                                                                        error:nil];
-                        NSTextCheckingResult *match = [regex firstMatchInString:bodyString
-                                                                        options:0
-                                                                          range:NSMakeRange(0, bodyString.length)];
-                        if (match && match.numberOfRanges > 1) {
-                            operationName = [bodyString substringWithRange:[match rangeAtIndex:1]];
-                        }
-                    }
-                } else if ([request.URL.query containsString:@"operationName="]) {
-                    NSArray *components = [request.URL.query componentsSeparatedByString:@"&"];
-                    for (NSString *param in components) {
-                        if ([param hasPrefix:@"operationName="]) {
-                            operationName = [param substringFromIndex:14];
-                            break;
-                        }
-                    }
-                }
-
+                NSString *operationName = PDTOperationName(request);
 #if PRIMEDIT_DEBUG
-                PDTProbeIgnoredAnswer(operationName, bodyString, data);
+                if ([operationName containsString:@"ExperimentVariants"]) PDTCompatExperimentsAnswered(data);
 #endif
                 // Operations that never carry feed content skip parsing.
-                if ([ignoredOperationsSet containsObject:operationName]) {
+                if ([gIgnoredOperations containsObject:operationName]) {
                     return completionHandler(data, response, error);
                 }
 
@@ -757,22 +722,13 @@ static void PDTCompatInspectAnswer(NSString *operation, id json, PrimeDitPrefs p
 
                 NSMutableDictionary *json = (NSMutableDictionary *)jsonObject;
                 if ([operationName isEqualToString:@"BadgeCountsV2"])
-                        PDTApplySplitTabBadges([json valueForKeyPath:@"data.badgeIndicators"]);
+                    PDTApplySplitTabBadges([json valueForKeyPath:@"data.badgeIndicators"]);
 
-                PrimeDitPrefs prefs = globalPrefs;
+                PrimeDitPrefs prefs = gFilterPrefs;
                 if (PDTIsShoppingPage(operationName)) prefs.shopping = NO;
-                BOOL homeFeed = PDTIsHomeFeedRequest(operationName, bodyString);
+                BOOL homeFeed = PDTIsHomeFeedRequest(operationName);
                 PDTCOMPAT_RESPONSE(operationName);
                 NSString *place = PDTPlaceOf(operationName);
-#if PRIMEDIT_DEBUG
-                PDTProbeAnswer(operationName);
-                // A Home feed answer without a page cursor starts the feed again from its top.
-                if (homeFeed) {
-                    NSRange cursor = [bodyString rangeOfString:@"\"after\"\\s*:\\s*\""
-                                                       options:NSRegularExpressionSearch];
-                    PDTCompatHomeFeedAnswered(operationName, cursor.location == NSNotFound);
-                }
-#endif
 
                 // Fast path based on known schemas.
                 NSString *feedList = PDTFeedList(operationName);
@@ -784,9 +740,9 @@ static void PDTCompatInspectAnswer(NSString *operation, id json, PrimeDitPrefs p
 
                     if (resolved) {
                         for (NSMutableDictionary *edge in (NSArray *)edges)
-                            filterNode(edge[@"node"], prefs, place);
+                            PDTFilterNode(edge[@"node"], prefs, place);
                     } else {
-                        filterGenericResponse(json, prefs, place);
+                        PDTFilterGenericResponse(json, prefs, place);
                     }
                 } else if ([operationName isEqualToString:@"FeedPostDetailsByIds"]) {
                     id nodes = [json valueForKeyPath:@"data.postsInfoByIds"];
@@ -796,9 +752,9 @@ static void PDTCompatInspectAnswer(NSString *operation, id json, PrimeDitPrefs p
 
                     if (resolved) {
                         for (NSMutableDictionary *node in (NSArray *)nodes)
-                            filterNode(node, prefs, place);
+                            PDTFilterNode(node, prefs, place);
                     } else {
-                        filterGenericResponse(json, prefs, place);
+                        PDTFilterGenericResponse(json, prefs, place);
                     }
                 } else if ([operationName isEqualToString:@"PostInfoByIdComments"] ||
                            [operationName isEqualToString:@"PostInfoById"]) {
@@ -813,13 +769,13 @@ static void PDTCompatInspectAnswer(NSString *operation, id json, PrimeDitPrefs p
                     if (resolved) {
                         if ([trees isKindOfClass:NSArray.class]) {
                             for (NSMutableDictionary *tree in (NSArray *)trees)
-                                filterNode(tree[@"node"], prefs, place);
+                                PDTFilterNode(tree[@"node"], prefs, place);
                         }
                     } else {
-                        filterGenericResponse(json, prefs, place);
+                        PDTFilterGenericResponse(json, prefs, place);
                     }
                     if ([postInfo isKindOfClass:NSDictionary.class]) {
-                        filterNode(postInfo, prefs, place);
+                        PDTFilterNode(postInfo, prefs, place);
                     }
                 } else if ([operationName isEqualToString:@"PdpCommentsAds"]) {
                     // Locate the comment-ads container, then clear it if Promoted filtering is on.
@@ -828,32 +784,32 @@ static void PDTCompatInspectAnswer(NSString *operation, id json, PrimeDitPrefs p
                         NSMutableDictionary *dataDict = json[@"data"];
                         id container = dataDict.allValues.firstObject;
                         if ([container isKindOfClass:NSMutableDictionary.class] &&
-                            ((NSMutableDictionary *)container)[@"pdpCommentsAds"]) {
+                            ((NSMutableDictionary *)container)[kPDTCommentAds]) {
                             adContainer = (NSMutableDictionary *)container;
                         }
                     }
                     BOOL resolved = (adContainer != nil);
-                    PDT_RECORD_DATA_PATH(@"PdpCommentsAds", @"data.*.pdpCommentsAds", resolved, json, PDTDataShapeCommentsAds);
+                    PDT_RECORD_DATA_PATH(@"PdpCommentsAds", @"data.*.pdpCommentsAds", resolved, json,
+                                         PDTDataShapeCommentsAds);
 
-                    BOOL hasAds = [adContainer[@"pdpCommentsAds"] isKindOfClass:NSArray.class] &&
-                                  [(NSArray *)adContainer[@"pdpCommentsAds"] count] > 0;
+                    BOOL hasAds = [adContainer[kPDTCommentAds] isKindOfClass:NSArray.class] &&
+                                  [(NSArray *)adContainer[kPDTCommentAds] count] > 0;
                     if (prefs.promoted) {
                         if (resolved) {
                             if (hasAds) PDTCOMPAT_ACTED_ON(PDTCompatPromoted, place, @"Comment ads cleared");
-                            adContainer[@"pdpCommentsAds"] = @[];
+                            adContainer[kPDTCommentAds] = @[];
                         } else {
-                            filterGenericResponse(json, prefs, place);
+                            PDTFilterGenericResponse(json, prefs, place);
                         }
                     } else if (hasAds) {
                         PDTCOMPAT_READY_ON(PDTCompatPromoted, place);
                     }
                 } else {
                     // Unknown operation (e.g. ProfileFeedSdui): use the generic filter.
-                    filterGenericResponse(json, prefs, place);
+                    PDTFilterGenericResponse(json, prefs, place);
                 }
 
-                if (PDTAnyDropEnabled(prefs))
-                        PDTWalkJSON(json, prefs, homeFeed, place, 0);
+                if (PDTAnyDropEnabled(prefs)) PDTWalkJSON(json, prefs, homeFeed, place, 0);
                 PDTCOMPAT_INSPECT(operationName, json, prefs, homeFeed, place);
 
                 NSData *modifiedData = [NSJSONSerialization dataWithJSONObject:json options:0 error:nil];
@@ -864,7 +820,7 @@ static void PDTCompatInspectAnswer(NSString *operation, id json, PrimeDitPrefs p
 %end
 
 %ctor {
-    ignoredOperationsSet = [[NSSet alloc] initWithObjects:
+    gIgnoredOperations = [[NSSet alloc] initWithObjects:
             @"GetAccount", @"FetchIdentityPreferences", @"DynamicConfigsByNames",
             @"GetAllExperimentVariantsAndProperties", @"GetFirstLaunchExperimentVariantsAndProperties",
             @"UserLocation", @"CookiePreferences", @"FetchSubscribedSubreddits", @"AdsOffRedditPreferences", @"Age",

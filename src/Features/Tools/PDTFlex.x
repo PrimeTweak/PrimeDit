@@ -5,15 +5,15 @@
 #import "PDTPreferences.h"
 
 static char kPDTFlexObserver;
-static BOOL gPDFlexShown;
+static BOOL gFlexShown;
 
 static void PDTApplyFlexExplorer(void) {
     if (PDTPrefBool(kPrimeDitFlexExplorer, NO)) {
         [FLEXManager.sharedManager showExplorer];
-        gPDFlexShown = YES;
-    } else if (gPDFlexShown) {
+        gFlexShown = YES;
+    } else if (gFlexShown) {
         [FLEXManager.sharedManager hideExplorer];
-        gPDFlexShown = NO;
+        gFlexShown = NO;
     }
 }
 

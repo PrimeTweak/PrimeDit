@@ -74,10 +74,10 @@ NSArray<NSString *> *PDTCompatPaths(PDTCompatOption option) {
         case PDTCompatSubreddits:
         case PDTCompatMutedUsers: return @[ @"feed", @"post page" ];
         case PDTCompatNags:
-            return @[ @"notification prompts", @"upvote prompt", @"join offer", @"tooltips", @"nudges",
-                      @"share nudges", @"Answers offer", @"incognito tip" ];
+            return @[ @"notification prompts", @"upvote prompt", @"prompt dates", @"Inbox banner", @"join offer",
+                      @"tooltips", @"nudges", @"share nudges", @"Answers offer", @"incognito tip" ];
         case PDTCompatChatTab: return @[ @"tab bar", @"tab counts", @"Inbox screen" ];
-        case PDTCompatKeepHomeFeed: return @[ @"Home screen", @"feeds", @"app return" ];
+        case PDTCompatKeepHomeFeed: return @[ @"Home screen", @"app return" ];
         case PDTCompatHomeTabs: return @[ @"one feed", @"first page", @"next pages" ];
         case PDTCompatShopping: return @[ @"feed", @"post page" ];
         case PDTCompatGameCards: return @[ @"feed", @"drawer" ];
@@ -289,7 +289,7 @@ static BOOL gKeyboardUp;
     gButton.frame = CGRectOffset([self slotInWindow:gButtonWindow], gOffset.x, gOffset.y);
 }
 
-// White on near-black, the same in every Prime tweak. Holding it turns FLEX on or off.
+// White on near-black, above any page. Holding it turns FLEX on or off.
 + (UIButton *)makeButton {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     button.bounds = CGRectMake(0, 0, kPDTButtonSize, kPDTButtonSize);

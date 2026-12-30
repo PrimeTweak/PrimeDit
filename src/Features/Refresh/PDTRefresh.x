@@ -4,7 +4,6 @@
 #import <dlfcn.h>
 #import "PDTPreferences.h"
 #import "PDTCompatibility.h"
-#import "PDTProbe.h"
 #import "PDTSwift.h"
 #import "PDTTabs.h"
 #import "PDTRefresh.h"
@@ -32,80 +31,11 @@ static void PDTLoadRefreshPrefs(void) {
 
 #pragma mark - Home refresh and pull to refresh
 
-#if PRIMEDIT_DEBUG
-#pragma mark - Home on return
-
-// What Reddit did in the 20 s after Home came back, by tab or from the background: which of
-// its reload paths ran and whether Home's feed came again from the server.
-static const CFTimeInterval kPDTHomeWatch = 20.0;
-static const NSUInteger kPDTHomeMostLines = 30;
-static NSMutableArray<NSString *> *gHomeLines;
-static CFAbsoluteTime gHomeEventStart;
-static NSString *gHomeEventHow;
-
-static void PDTHomeReturned(NSString *how) {
-    gHomeEventStart = CFAbsoluteTimeGetCurrent();
-    gHomeEventHow = how;
-}
-
-static void PDTHomeEvent(NSString *what) {
-    CFTimeInterval after = CFAbsoluteTimeGetCurrent() - gHomeEventStart;
-    if (!gHomeEventHow || after > kPDTHomeWatch) return;
-    NSString *line = [NSString stringWithFormat:@"%@ +%.1f s: %@", gHomeEventHow, after, what];
-    @synchronized (gHomeLines) {
-        [gHomeLines addObject:line];
-        if (gHomeLines.count > kPDTHomeMostLines) [gHomeLines removeObjectAtIndex:0];
-    }
-}
-
-void PDTCompatHomeFeedAnswered(NSString *operation, BOOL fromTop) {
-    PDTHomeEvent([NSString stringWithFormat:@"%@ answered %@", operation,
-                                            fromTop ? @"from the top of the feed" : @"one more page"]);
-}
-
-NSString *PDTCompatHomeReturnText(void) {
-    NSString *watch = [NSString
-            stringWithFormat:@"Home screen reload: %@ \u00b7 Reddit reloads its feeds after %.0f min away",
-                             gHomeScreenWatched ? @"watched" : @"not found yet", PDTProbeReloadDelay() / 60.0];
-    @synchronized (gHomeLines) {
-        return [[@[ watch ] arrayByAddingObjectsFromArray:gHomeLines] componentsJoinedByString:@"\n"];
-    }
-}
-
-// Reddit's two other ways to reload Home, watched as they are, with what they were asked.
-static void PDTWatchHomeTargets(UITabBarController *tbc) {
-    Class cls = object_getClass(tbc);
-    SEL stale = NSSelectorFromString(@"homeViewControllerDidChangeNeedsRefresh:");
-    Method staleMethod = class_getInstanceMethod(cls, stale);
-    if (staleMethod && !strcmp(method_getTypeEncoding(staleMethod), "v24@0:8@16")) {
-        IMP original = method_getImplementation(staleMethod);
-        method_setImplementation(staleMethod, imp_implementationWithBlock(^(id receiver, id home) {
-            PDTHomeEvent(@"Home told the tab bar it needs a reload");
-            ((void (*)(id, SEL, id))original)(receiver, stale, home);
-        }));
-    }
-    SEL toHome = NSSelectorFromString(@"_switchToHomeWithForceMainFeed:refresh:animated:navigationCompletion:");
-    Method toHomeMethod = class_getInstanceMethod(cls, toHome);
-    if (toHomeMethod && !strcmp(method_getTypeEncoding(toHomeMethod), "v40@0:8B16@20B28@?32")) {
-        IMP original = method_getImplementation(toHomeMethod);
-        method_setImplementation(toHomeMethod, imp_implementationWithBlock(^(id receiver, BOOL main, id reason,
-                                                                             BOOL animated, id completion) {
-            PDTHomeEvent(reason ? @"The tab bar switched to Home with a reload reason"
-                                : @"The tab bar switched to Home without reloading");
-            ((void (*)(id, SEL, BOOL, id, BOOL, id))original)(receiver, toHome, main, reason, animated, completion);
-        }));
-    }
-}
-#endif
-
 void PDTNoteHomeTabSelection(UITabBarController *tbc, UIViewController *vc) {
     if (!tbc || !vc || vc == tbc.selectedViewController) return;
     if (PDTIsHomeTab(vc) && !PDTIsHomeTab(tbc.selectedViewController)) {
         gHomeReturnTime = CFAbsoluteTimeGetCurrent();
         if (!gHomeScreenWatched) PDTInstallRefreshHooksIfNeeded();
-#if PRIMEDIT_DEBUG
-        PDTHomeReturned(@"back on Home");
-#endif
     }
 }
 
@@ -248,12 +178,7 @@ typedef NS_ENUM(NSInteger, PDTRefreshHookKind) {
 
 static BOOL PDTShouldHoldRefresh(id receiver, SEL sel, id argument, PDTRefreshHookKind kind, void (^proceed)(void)) {
     if (kind == PDTRefreshHookKeepFeed) {
-#if PRIMEDIT_DEBUG
-        BOOL held = gKeepHomeFeed && PDTHomeJustReturned() && !PDTIsUserPull(receiver);
-        NSString *name = NSStringFromClass([receiver class]);
-        PDTHomeEvent([NSString stringWithFormat:@"%@ %s%@", name, sel_getName(sel), held ? @" (held)" : @""]);
-        PDTCOMPAT_REACHED(PDTCompatKeepHomeFeed, [name containsString:@"HomeScreen"] ? @"Home screen" : @"feeds");
-#endif
+        PDTCOMPAT_REACHED(PDTCompatKeepHomeFeed, @"Home screen");
         if (!PDTHomeJustReturned() || PDTIsUserPull(receiver)) return NO;
         if (!gKeepHomeFeed) {
             PDTCOMPAT_READY(PDTCompatKeepHomeFeed);
@@ -316,16 +241,6 @@ static BOOL PDTSwizzleRefreshMethod(Class cls, SEL sel, PDTRefreshHookKind kind)
     return YES;
 }
 
-// The class that really implements a method, walking up from cls.
-static Class PDTImplementer(Class cls, SEL sel) {
-    Method method = cls ? class_getInstanceMethod(cls, sel) : NULL;
-    if (!method) return Nil;
-    IMP imp = method_getImplementation(method);
-    while (class_getSuperclass(cls) && class_getMethodImplementation(class_getSuperclass(cls), sel) == imp)
-        cls = class_getSuperclass(cls);
-    return cls;
-}
-
 #pragma mark - Reloads when the app comes back
 
 // Reddit 2026.50 reloads its feeds when the app was away for a while, 30 minutes unless it tries
@@ -337,14 +252,34 @@ static PDTFeedMethod orig_feedAppReturned;
 
 #if PRIMEDIT_DEBUG
 static CFAbsoluteTime gAppLeftTime;
+static CFTimeInterval gReloadDelay = 30.0 * 60.0;
+
+// The entry that names an experiment, anywhere in Reddit's answer.
+static NSDictionary *PDTExperimentEntry(id value, NSString *name) {
+    BOOL keyed = [value isKindOfClass:NSDictionary.class];
+    NSArray *children = keyed ? [value allValues] : [value isKindOfClass:NSArray.class] ? value : nil;
+    if (keyed && [children containsObject:name]) return value;
+    for (id child in children) {
+        NSDictionary *entry = PDTExperimentEntry(child, name);
+        if (entry) return entry;
+    }
+    return nil;
+}
+
+// Reddit names the answers of this experiment after its delays, as in "10m_5m": feeds, then ads.
+void PDTCompatExperimentsAnswered(NSData *data) {
+    id answer = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    NSString *delays = PDTExperimentEntry(answer, @"ios_ads_feed_refresh_timeouts")[@"name"];
+    if (![delays isKindOfClass:NSString.class]) return;
+    NSString *feeds = [delays componentsSeparatedByString:@"_"].firstObject;
+    if (feeds.doubleValue > 0) gReloadDelay = feeds.doubleValue * ([feeds hasSuffix:@"m"] ? 60.0 : 1.0);
+}
 
 // Only an absence longer than the account's delay proves something.
 static void PDTNoteAppReturn(void) {
     CFTimeInterval away = gAppLeftTime ? CFAbsoluteTimeGetCurrent() - gAppLeftTime : 0;
-    PDTHomeEvent([NSString stringWithFormat:@"a feed heard of the return, %.0f min away%@", away / 60.0,
-                                            gKeepHomeFeed ? @" (held)" : @""]);
     PDTCOMPAT_REACHED(PDTCompatKeepHomeFeed, @"app return");
-    if (away < PDTProbeReloadDelay()) return;
+    if (away < gReloadDelay) return;
     if (gKeepHomeFeed) {
         PDTCOMPAT_ACTED(PDTCompatKeepHomeFeed, @"Reload held after %.0f min away", away / 60.0);
     } else {
@@ -376,12 +311,6 @@ static void PDTInstallKeepFeedHooks(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         PDTReplaceFeedAppReturn();
-        // Reddit 2026.50's FeedPresenter inherits fetchData: the class that implements it is wrapped.
-        SEL fetch = NSSelectorFromString(@"fetchData");
-        PDTSwizzleRefreshMethod(PDTImplementer(NSClassFromString(@"FeedPresenter"), fetch), fetch, PDTRefreshHookKeepFeed);
-        Class bridged = NSClassFromString(@"_TtC20FeedKit_LegacyBridge25BridgedFeedViewController");
-        PDTSwizzleRefreshMethod(bridged, fetch, PDTRefreshHookKeepFeed);
-        PDTSwizzleRefreshMethod(bridged, NSSelectorFromString(@"triggerRefreshWithReason:"), PDTRefreshHookKeepFeed);
     });
     // Home's own screen may only be ready once Home has shown, so it is tried until wrapped.
     if (!gHomeScreenWatched)
@@ -397,8 +326,7 @@ static void PDTInstallPullToRefreshHooks(void) {
     dispatch_once(&once, ^{
         NSArray<NSString *> *classes = @[
             @"_TtC21RedditUI_LoadingState17RUIRefreshControl", @"_TtC8SliceKit23BuiltInUIRefreshControl",
-            @"_TtC13RPLComponents16RPLPullToRefresh", @"_TtC24RedditSliceKit_RPLSlices23RefreshControlSliceView",
-            @"ListingViewController"
+            @"_TtC24RedditSliceKit_RPLSlices23RefreshControlSliceView", @"ListingViewController"
           ];
         NSArray<NSString *> *selectors = @[
             @"beginRefreshing", @"forcePullToRefresh", @"refreshControlValueChangedWithSender:",
@@ -434,10 +362,6 @@ static void PDTInstallPullToRefreshHooks(void) {
 void PDTInstallRefreshHooksIfNeeded(void) {
     if (gKeepHomeFeed || PRIMEDIT_DEBUG) PDTInstallKeepFeedHooks();
     if (gConfirmPullToRefresh || PRIMEDIT_DEBUG) PDTInstallPullToRefreshHooks();
-#if PRIMEDIT_DEBUG
-    static dispatch_once_t once;
-    if (gMainTabBar) dispatch_once(&once, ^{ PDTWatchHomeTargets(gMainTabBar); });
-#endif
 }
 
 // Holds a second tap on Home until the refresh is confirmed; YES when held.
@@ -480,13 +404,6 @@ static void PDTRefreshPrefsChanged(CFNotificationCenterRef center, void *observe
     gInstalledRefreshHooks = [NSMutableSet set];
     PDTLoadRefreshPrefs();
 #if PRIMEDIT_DEBUG
-    gHomeLines = [NSMutableArray array];
-    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillEnterForegroundNotification
-                                                    object:nil
-                                                     queue:NSOperationQueue.mainQueue
-                                                usingBlock:^(NSNotification *note) {
-        PDTHomeReturned(@"Reddit back on screen");
-    }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification
                                                     object:nil
                                                      queue:NSOperationQueue.mainQueue

@@ -1,6 +1,5 @@
 #import <UIKit/UIKit.h>
 #import <BaseTableViewController.h>
-#import "PDTPreferences.h"
 
 @interface UIImage ()
 - (UIImage *)imageScaledToSize:(CGSize)size;
