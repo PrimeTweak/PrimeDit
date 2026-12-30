@@ -9,12 +9,14 @@
 
 %hook Post
 - (NSArray *)awardingTotals {
-    if (globalPrefs.awards) {
-        PDTCOMPAT_ACTED(PDTCompatAwards, @"Post awards");
-        return nil;
+    NSArray *awards = %orig;
+    BOOL some = [awards isKindOfClass:NSArray.class] && awards.count > 0;
+    if (!globalPrefs.awards) {
+        if (some) PDTCOMPAT_READY_ON(PDTCompatAwards, @"models");
+        return awards;
     }
-    PDTCOMPAT_READY(PDTCompatAwards);
-    return %orig;
+    if (some) PDTCOMPAT_ACTED_ON(PDTCompatAwards, @"models", @"Post awards");
+    return nil;
 }
 - (NSUInteger)totalAwardsReceived {
     return globalPrefs.awards ? 0 : %orig;
@@ -34,12 +36,14 @@
 
 %hook Comment
 - (NSArray *)awardingTotals {
-    if (globalPrefs.awards) {
-        PDTCOMPAT_ACTED(PDTCompatAwards, @"Comment awards");
-        return nil;
+    NSArray *awards = %orig;
+    BOOL some = [awards isKindOfClass:NSArray.class] && awards.count > 0;
+    if (!globalPrefs.awards) {
+        if (some) PDTCOMPAT_READY_ON(PDTCompatAwards, @"models");
+        return awards;
     }
-    PDTCOMPAT_READY(PDTCompatAwards);
-    return %orig;
+    if (some) PDTCOMPAT_ACTED_ON(PDTCompatAwards, @"models", @"Comment awards");
+    return nil;
 }
 - (NSUInteger)totalAwardsReceived {
     return globalPrefs.awards ? 0 : %orig;

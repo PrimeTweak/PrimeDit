@@ -3,7 +3,7 @@
 #import "PDTPreferences.h"
 #import "PDTCompatibility.h"
 
-// View-level options (Reddit 2026.38): pop-ups and nudges, collapsed ad slots and AI
+// View-level options (Reddit 2026.50): pop-ups and nudges, collapsed ad slots and AI
 // summaries, and colored comment thread lines.
 
 static BOOL gHideNags;
@@ -30,6 +30,12 @@ static PDTCompatOption PDTCompatOptionForCollapseKey(const void *key) {
     if (key == &kPDTAdSlotStateKey) return PDTCompatPromoted;
     if (key == &kPDTSummaryStateKey) return PDTCompatAIAnswers;
     return PDTCompatNags;
+}
+
+// The place a collapsed view counts for, for the options that act in several.
+static NSString *PDTCompatPathForCollapseKey(const void *key) {
+    if (key == &kPDTAdSlotStateKey) return @"ad slots";
+    return key == &kPDTSummaryStateKey ? @"summaries" : nil;
 }
 #endif
 
@@ -149,7 +155,9 @@ static void PDTSetCollapsed(UIView *view, BOOL collapse, const void *key, BOOL r
             changed = YES;
         }
         if (changed && first && relayoutList) PDTInvalidateEnclosingList(view);
-        if (first) PDTCOMPAT_ACTED(PDTCompatOptionForCollapseKey(key), @"%s", object_getClassName(view));
+        if (first)
+            PDTCOMPAT_ACTED_ON(PDTCompatOptionForCollapseKey(key), PDTCompatPathForCollapseKey(key), @"%s",
+                               object_getClassName(view));
         return;
     }
 
@@ -469,13 +477,13 @@ NSString *PDTCompatCheckThreadLines(void) {
     NSUInteger flags = PDTClassFlags(object_getClass(self));
     if (flags == kPDTFlagComputed) return;
     if (flags & kPDTFlagAdSlot) {
-        if (!gHidePromoted) PDTCOMPAT_READY(PDTCompatPromoted);
+        if (!gHidePromoted) PDTCOMPAT_READY_ON(PDTCompatPromoted, @"ad slots");
         PDTSetCollapsed(self, gHidePromoted, &kPDTAdSlotStateKey, NO);
     }
     if (flags & kPDTFlagThreadLine) PDTApplyThreadLine(self);
     if (flags & kPDTFlagPromptView) PDTHandlePromptView(self);
     if (flags & kPDTFlagSummary) {
-        if (!gHideAIBoxes) PDTCOMPAT_READY(PDTCompatAIAnswers);
+        if (!gHideAIBoxes) PDTCOMPAT_READY_ON(PDTCompatAIAnswers, @"summaries");
         PDTSetCollapsed(self, gHideAIBoxes, &kPDTSummaryStateKey, YES);
     }
     if (flags & kPDTFlagNag) PDTApplyNagView(self);

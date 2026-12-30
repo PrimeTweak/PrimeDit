@@ -14,6 +14,7 @@
 #import "PDTDataPaths.h"
 #import "PDTPreferences.h"
 #import "PDTProofs.h"
+#import "PDTRefresh.h"
 #import <objc/runtime.h>
 
 NSString *const PDTScreenHome = @"home";
@@ -21,6 +22,8 @@ NSString *const PDTScreenPost = @"post";
 NSString *const PDTScreenInbox = @"inbox";
 NSString *const PDTScreenMenu = @"menu";
 NSString *const PDTScreenReturn = @"return";
+NSString *const PDTScreenPopular = @"popular";
+NSString *const PDTScreenYou = @"you";
 NSString *const PDTDataSection = @"Reddit data";
 
 static NSString *const kPDTTraffic = @"traffic";
@@ -50,6 +53,8 @@ static NSDictionary *PDTOption(PDTCompatOption option, NSString *section, NSStri
                                     @"proofs" : @[proof, [proof stringByAppendingString:@" data"]],
                                     @"done" : done, @"needs" : needs} mutableCopy];
     [entry addEntriesFromDictionary:seen];
+    NSArray<NSString *> *paths = PDTCompatPaths(option);
+    if (paths.count) entry[@"paths"] = paths;
     return entry;
 }
 
@@ -83,6 +88,7 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
         NSString *threadLine =
                 @"_TtC63Components_CommentTreeItem_CommentTreeItemPresentation_Internal30CommentTreeItemVerticalDivider";
         NSString *prompts = @"_TtC47Notifications_NotificationsPrompting_ObjCBridge36PushNotificationPromptingManagerObjC";
+        NSString *home = @"_TtC9Home_Impl24HomeScreenViewController";
         options = @[
             PDTOption(PDTCompatPromoted, @"Feed", @"Promoted", @[ @"PDTFeedFilter.x", @"PDTInterface.x" ],
                       @"Removed ads %@", PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No ad came by"), network),
@@ -152,7 +158,7 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
                       PDTMembers(tabBar, @[ @"initialFeedDidLoad", @"switchToProfileTab",
                                             @"showViewControllerForDeeplink:animated:" ])),
             PDTOption(PDTCompatHoldYou, @"Tabs", @"Account switcher", @[ @"PDTTabs.x" ], @"Kept a long press %@",
-                      PDTByUse(@"long-press the You tab"),
+                      PDTByScreen(@[ PDTScreenYou ], @"Reddit did not take the long press"),
                       @[ @[ @"_TtC30MainTabBar_ProfileTabItem_Impl29ProfileTabItemViewModelImplV2", @"handleLongPress:",
                             @"m" ] ]),
             PDTOption(PDTCompatKeepTabBar, @"Tabs", @"Compact tab bar", @[ @"PDTTabs.x" ],
@@ -162,7 +168,8 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
             PDTOption(PDTCompatKeepHomeFeed, @"Refresh", @"Remember Home position", @[ @"PDTRefresh.x" ],
                       @"Kept Home in place %@",
                       PDTByScreen(@[ PDTScreenReturn ], @"Reddit did not reload Home on return"),
-                      @[ @[ @"_TtC20FeedKit_LegacyBridge25BridgedFeedViewController", @"fetchData", @"m" ] ]),
+                      @[ @[ home, @"refreshActiveFeedWithReason:", @"m" ],
+                         @[ @"_TtC20FeedKit_LegacyBridge25BridgedFeedViewController", @"fetchData", @"m" ] ]),
             PDTOption(PDTCompatConfirmHomeRefresh, @"Refresh", @"Confirm Home refresh", @[ @"PDTRefresh.x", @"PDTTabs.x" ],
                       @"Asked before a refresh %@",
                       PDTByScreen(@[ PDTScreenHome ], @"Home was not at the top of its feed"),
@@ -283,12 +290,28 @@ static NSString *PDTTimes(NSUInteger count) {
     return count == 1 ? @"once" : [NSString stringWithFormat:@"%lu times", (unsigned long)count];
 }
 
+// "paths 2/3, not seen yet: ad slots" for an option that acts in several places.
+static NSString *PDTPathsNote(NSDictionary *option) {
+    NSArray<NSString *> *paths = option[@"paths"];
+    if (!paths.count) return nil;
+    PDTCompatOption which = [option[@"option"] integerValue];
+    NSMutableArray<NSString *> *missing = [NSMutableArray array];
+    for (NSString *path in paths)
+        if (!PDTProofCount(PDTProofActed, @[ PDTCompatPathProof(which, path) ])) [missing addObject:path];
+    NSString *note = [NSString stringWithFormat:@"paths %lu/%lu", (unsigned long)(paths.count - missing.count),
+                                                (unsigned long)paths.count];
+    if (!missing.count) return note;
+    return [note stringByAppendingFormat:@", not seen yet: %@", [missing componentsJoinedByString:@", "]];
+}
+
 static NSString *PDTEvidence(NSDictionary *option) {
     NSUInteger acted = PDTProofCount(PDTProofActed, option[@"proofs"]);
     NSUInteger ready = PDTProofCount(PDTProofReady, option[@"proofs"]);
     NSMutableArray<NSString *> *parts = [NSMutableArray array];
     if (acted > 0) [parts addObject:[option[@"done"] stringByReplacingOccurrencesOfString:@"%@" withString:PDTTimes(acted)]];
     if (ready > 0) [parts addObject:[@"while off, had something to change " stringByAppendingString:PDTTimes(ready)]];
+    NSString *paths = PDTPathsNote(option);
+    if (paths) [parts addObject:paths];
     return [parts componentsJoinedByString:@", "];
 }
 
@@ -406,13 +429,19 @@ NSArray<NSString *> *PDTCheckOwed(NSString *screen) {
         if (list && list.count == 0) continue;
         if ([option[@"screens"] containsObject:screen] && !PDTIsProven(option)) [owed addObject:option[@"title"]];
     }
+    if ([screen isEqualToString:PDTScreenPopular] && !PDTProofCount(PDTProofActed, @[ @"data PopularFeedSdui" ]))
+        [owed addObject:@"Popular feed"];
     return owed;
 }
 
 void PDTCheckArm(void) {
     NSMutableSet<NSString *> *stale = [NSMutableSet set];
-    for (NSDictionary *option in PDTOptions())
-        if (PDTProofSourcesChanged(option[@"files"])) [stale addObjectsFromArray:option[@"proofs"]];
+    for (NSDictionary *option in PDTOptions()) {
+        if (!PDTProofSourcesChanged(option[@"files"])) continue;
+        [stale addObjectsFromArray:option[@"proofs"]];
+        for (NSString *path in option[@"paths"])
+            [stale addObject:PDTCompatPathProof([option[@"option"] integerValue], path)];
+    }
     BOOL filter = PDTProofSourcesChanged(@[ @"PDTFeedFilter.x", @"PDTDataPaths.x" ]);
     if (stale.count == 0 && !filter) return;
     PDTProofForget(^BOOL(NSString *name) {
@@ -481,12 +510,12 @@ NSString *PDTCheckReport(void) {
         [text appendString:@"\n"];
     }
 
-    NSString *probe = [NSUserDefaults.standardUserDefaults stringForKey:@"primedit_probe_sideload"];
-    if (probe.length > 0) [text appendFormat:@"\n--- sideload probe ---\n%@\n", probe];
     [text appendFormat:@"\n--- last check ---\n%@\n", [PDTProofJournal() componentsJoinedByString:@"\n"]];
     [text appendFormat:@"\n--- answers this launch ---\n%@\n", PDTCompatResponsesText()];
     NSString *units = PDTCompatFeedUnitsText();
     if (units.length > 0) [text appendFormat:@"\n--- feed cards no filter knows ---\n%@\n", units];
+    NSString *home = PDTCompatHomeReturnText();
+    if (home.length > 0) [text appendFormat:@"\n--- Home on return ---\n%@\n", home];
     [text appendFormat:@"\n--- counts ---\n%@", PDTProofCountsText()];
     NSString *log = PDTCompatLogText();
     if (log.length > 0) [text appendFormat:@"\n--- log ---\n%@\n", log];

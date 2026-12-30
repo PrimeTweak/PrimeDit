@@ -39,7 +39,7 @@ static const NSUInteger kPDTMaxArrayElements = 6; // array elements descended in
         _order = [NSMutableArray array];
         _records = [NSMutableDictionary dictionary];
 
-        // Every known address is listed before any traffic; keep in sync with Tweak.xm.
+        // Every known address is listed before any traffic; keep in sync with PDTFeedFilter.x.
         [self seedOperation:@"HomeFeedSdui" expected:@"data.homeV3.elements.edges"];
         [self seedOperation:@"PopularFeedSdui" expected:@"data.popularV3.elements.edges"];
         [self seedOperation:@"FeedPostDetailsByIds" expected:@"data.postsInfoByIds"];

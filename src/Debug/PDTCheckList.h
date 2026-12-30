@@ -11,6 +11,8 @@ FOUNDATION_EXPORT NSString *const PDTScreenPost;
 FOUNDATION_EXPORT NSString *const PDTScreenInbox;
 FOUNDATION_EXPORT NSString *const PDTScreenMenu;
 FOUNDATION_EXPORT NSString *const PDTScreenReturn;
+FOUNDATION_EXPORT NSString *const PDTScreenPopular;
+FOUNDATION_EXPORT NSString *const PDTScreenYou;
 
 // The section of the rows about Reddit's data rather than an option.
 FOUNDATION_EXPORT NSString *const PDTDataSection;

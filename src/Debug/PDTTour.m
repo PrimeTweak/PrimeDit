@@ -9,6 +9,7 @@
 #import "PDTTabs.h"
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 
 // Outside the prefix of the settings, like the proofs. The step running is
 // written down, so one that closes Reddit is known at the next launch.
@@ -18,8 +19,12 @@ static NSString *const kPDTClosed = @"Reddit closed on this screen, so the check
 
 static NSString *const kPDTInboxClass = @"_TtC16MainTabBar_Inbox19InboxViewController";
 static NSString *const kPDTDrawerName = @"CommunityDrawerViewController";
+static NSString *const kPDTYouModel = @"_TtC30MainTabBar_ProfileTabItem_Impl29ProfileTabItemViewModelImplV2";
 static NSArray<NSString *> *PDTPostAnswers(void) {
     return @[ @"PostInfoById", @"PostInfoByIdComments" ];
+}
+static NSArray<NSString *> *PDTPopularAnswers(void) {
+    return @[ @"PopularFeedSdui" ];
 }
 
 static const NSTimeInterval kPDTSettle = 0.4;
@@ -54,28 +59,43 @@ static BOOL PDTIsVisible(UIView *view) {
     return view.window != nil && !view.hidden && view.alpha > 0.01;
 }
 
-// The first controller in the window whose class name holds the fragment.
-static UIViewController *PDTControllerNamed(NSString *fragment) {
+// The first visible controller in the window that matches.
+static UIViewController *PDTControllerWhere(BOOL (^matches)(UIViewController *controller)) {
     NSMutableArray<UIViewController *> *queue = [NSMutableArray array];
     UIViewController *root = PDTMainWindow().rootViewController;
     if (root) [queue addObject:root];
     for (NSUInteger index = 0; index < queue.count && index < 400; index++) {
         UIViewController *controller = queue[index];
-        if ([NSStringFromClass(controller.class) containsString:fragment] && PDTIsVisible(controller.viewIfLoaded))
-            return controller;
+        if (matches(controller) && PDTIsVisible(controller.viewIfLoaded)) return controller;
         [queue addObjectsFromArray:controller.childViewControllers];
         if (controller.presentedViewController) [queue addObject:controller.presentedViewController];
     }
     return nil;
 }
 
-// The controller on top: the last one presented, or the top of the selected tab.
+// By the readable class name, as "Module.Class".
+static UIViewController *PDTControllerNamed(NSString *fragment) {
+    return PDTControllerWhere(^BOOL(UIViewController *controller) {
+        return [NSStringFromClass(controller.class) containsString:fragment];
+    });
+}
+
+// By the class itself, looked up by its runtime name.
+static UIViewController *PDTControllerOfClass(NSString *runtimeName) {
+    Class cls = NSClassFromString(runtimeName);
+    return cls ? PDTControllerWhere(^BOOL(UIViewController *controller) { return [controller isKindOfClass:cls]; })
+               : nil;
+}
+
+// The controller on top: the last one presented, or the top of the selected tab. Reddit
+// 2026.50 holds its tab bar inside a root container, so the tabs are what shows under it.
 static UIViewController *PDTTopController(void) {
     UIViewController *top = PDTMainWindow().rootViewController;
     while (top.presentedViewController && !top.presentedViewController.isBeingDismissed)
         top = top.presentedViewController;
-    if (top == PDTTabBar() || [top isKindOfClass:UITabBarController.class])
-        top = ((UITabBarController *)top).selectedViewController;
+    for (UIViewController *holder = PDTTabBar(); holder; holder = holder.parentViewController)
+        if (holder == top) top = PDTTabBar();
+    if ([top isKindOfClass:UITabBarController.class]) top = ((UITabBarController *)top).selectedViewController;
     if ([top isKindOfClass:UINavigationController.class]) top = ((UINavigationController *)top).topViewController;
     return top;
 }
@@ -126,6 +146,92 @@ static BOOL PDTTell(id owner, NSString *action) {
     if (![owner respondsToSelector:selector]) return NO;
     ((void (*)(id, SEL))objc_msgSend)(owner, selector);
     return YES;
+}
+
+// Home's own screen, the one that switches between its feeds.
+static UIViewController *PDTHomeScreen(void) {
+    SEL forYou = NSSelectorFromString(@"selectForYouFeed");
+    NSMutableArray<UIViewController *> *queue = [NSMutableArray array];
+    if (PDTHomeTab()) [queue addObject:PDTHomeTab()];
+    for (NSUInteger index = 0; index < queue.count && index < 100; index++) {
+        if ([queue[index] respondsToSelector:forYou]) return queue[index];
+        [queue addObjectsFromArray:queue[index].childViewControllers];
+    }
+    return nil;
+}
+
+// Opens a reddit.com address the way Reddit opens a shared link; NO where it cannot.
+static BOOL PDTOpenLink(NSString *path) {
+    UIWindowScene *scene = PDTMainWindow().windowScene;
+    id<UIWindowSceneDelegate> delegate = (id<UIWindowSceneDelegate>)scene.delegate;
+    if (![delegate respondsToSelector:@selector(scene:continueUserActivity:)]) return NO;
+    NSUserActivity *link = [[NSUserActivity alloc] initWithActivityType:NSUserActivityTypeBrowsingWeb];
+    link.webpageURL = [NSURL URLWithString:[@"https://www.reddit.com" stringByAppendingString:path]];
+    [delegate scene:scene continueUserActivity:link];
+    return YES;
+}
+
+#pragma mark - The You tab
+
+// A long press as Reddit receives one, begun on the You tab, without touching the screen.
+@interface PDTTourPress : UILongPressGestureRecognizer
+@property(nonatomic, weak) UIView *pressedView;
+@end
+
+@implementation PDTTourPress
+- (UIGestureRecognizerState)state {
+    return UIGestureRecognizerStateBegan;
+}
+
+- (UIView *)view {
+    return self.pressedView;
+}
+
+- (CGPoint)locationInView:(UIView *)view {
+    UIView *pressed = self.pressedView;
+    return [pressed convertPoint:CGPointMake(CGRectGetMidX(pressed.bounds), CGRectGetMidY(pressed.bounds)) toView:view];
+}
+@end
+
+// The objects a gesture reports to, read from UIKit's own list.
+static NSArray *PDTGestureTargets(UIGestureRecognizer *gesture) {
+    NSMutableArray *objects = [NSMutableArray array];
+    @try {
+        Ivar list = class_getInstanceVariable(UIGestureRecognizer.class, "_targets");
+        id entries = list ? object_getIvar(gesture, list) : nil;
+        if (![entries isKindOfClass:NSArray.class]) return objects;
+        for (id entry in (NSArray *)entries) {
+            Ivar target = class_getInstanceVariable(object_getClass(entry), "_target");
+            id object = target ? object_getIvar(entry, target) : nil;
+            if (object) [objects addObject:object];
+        }
+    } @catch (NSException *problem) {
+    }
+    return objects;
+}
+
+// Finds the long press Reddit put on its You tab and hands it a press; NO when not found.
+static BOOL PDTPressYouTab(void) {
+    Class model = NSClassFromString(kPDTYouModel);
+    SEL handle = NSSelectorFromString(@"handleLongPress:");
+    NSMutableArray<UIView *> *stack = [NSMutableArray array];
+    if (PDTTabBar().view) [stack addObject:PDTTabBar().view];
+    for (NSUInteger visited = 0; model && stack.count && visited < 3000; visited++) {
+        UIView *view = stack.lastObject;
+        [stack removeLastObject];
+        for (UIGestureRecognizer *gesture in view.gestureRecognizers) {
+            if (![gesture isKindOfClass:UILongPressGestureRecognizer.class]) continue;
+            for (id target in PDTGestureTargets(gesture)) {
+                if (![target isKindOfClass:model] || ![target respondsToSelector:handle]) continue;
+                PDTTourPress *press = [[PDTTourPress alloc] initWithTarget:nil action:NULL];
+                press.pressedView = view;
+                ((void (*)(id, SEL, id))objc_msgSend)(target, handle, press);
+                return YES;
+            }
+        }
+        [stack addObjectsFromArray:view.subviews];
+    }
+    return NO;
 }
 
 #pragma mark - The cover
@@ -412,18 +518,13 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
                 opened(@"No post came by in the feed");
                 return;
             }
-            UIWindowScene *scene = PDTMainWindow().windowScene;
-            id<UIWindowSceneDelegate> delegate = (id<UIWindowSceneDelegate>)scene.delegate;
-            if (![delegate respondsToSelector:@selector(scene:continueUserActivity:)]) {
+            before = PDTCompatResponseCount(PDTPostAnswers());
+            under = PDTTopController();
+            if (!PDTOpenLink(permalink)) {
                 opened(@"Reddit does not open links here");
                 return;
             }
-            before = PDTCompatResponseCount(PDTPostAnswers());
-            under = PDTTopController();
-            NSUserActivity *link = [[NSUserActivity alloc] initWithActivityType:NSUserActivityTypeBrowsingWeb];
-            link.webpageURL = [NSURL URLWithString:[@"https://www.reddit.com" stringByAppendingString:permalink]];
             [tour note:[@"post " stringByAppendingString:permalink]];
-            [delegate scene:scene continueUserActivity:link];
             [tour wait:kPDTOpening
                  until:^BOOL { return PDTCompatResponseCount(PDTPostAnswers()) > before && PDTTopController() != under; }
                   then:^(BOOL ready) {
@@ -460,7 +561,9 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
                 opened(@"Reddit has no Inbox tab here");
                 return;
             }
-            [tour wait:kPDTOpening until:^BOOL { return PDTControllerNamed(kPDTInboxClass) != nil; } then:^(BOOL ready) {
+            [tour wait:kPDTOpening
+                 until:^BOOL { return PDTControllerOfClass(kPDTInboxClass) != nil; }
+                  then:^(BOOL ready) {
                 UIViewController *chat = PDTSplitTab(1);
                 if (!ready || !chat) {
                     opened(ready ? nil : @"Inbox did not open");
@@ -468,13 +571,13 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
                 }
                 [tour after:kPDTProving do:^{
                     tabs.selectedViewController = chat;
-                    [tour wait:kPDTOpening until:^BOOL { return PDTControllerNamed(kPDTInboxClass) != nil; }
+                    [tour wait:kPDTOpening until:^BOOL { return PDTControllerOfClass(kPDTInboxClass) != nil; }
                           then:^(BOOL shown) { opened(shown ? nil : @"Chat did not open"); }];
                 }];
             }];
         }];
     };
-    step.shows = ^BOOL { return PDTControllerNamed(kPDTInboxClass) != nil; };
+    step.shows = ^BOOL { return PDTControllerOfClass(kPDTInboxClass) != nil; };
     step.close = ^{ [tour goHome]; };
     return step;
 }
@@ -532,9 +635,67 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     return step;
 }
 
+// Popular, chosen on Home's own screen or opened by its link, paged down, then Home back on
+// the feed it showed.
+- (PDTTourStep *)popularStep {
+    PDTTourStep *step = [self step:PDTScreenPopular label:@"Popular feed" estimate:6.0];
+    __weak PDTTour *tour = self;
+    __block NSUInteger before = 0;
+    __block BOOL switched = NO;
+    step.open = ^(void (^opened)(NSString *)) {
+        [tour goHomeThen:^{
+            before = PDTCompatResponseCount(PDTPopularAnswers());
+            UIViewController *home = PDTHomeScreen();
+            SEL popular = NSSelectorFromString(@"selectPopularFeedWithDeeplinkURL:");
+            NSURL *url = [NSURL URLWithString:@"https://www.reddit.com/r/popular"];
+            switched = [home respondsToSelector:popular] && ((BOOL (*)(id, SEL, id))objc_msgSend)(home, popular, url);
+            if (!switched && !PDTOpenLink(@"/r/popular")) {
+                opened(@"Reddit does not open Popular here");
+                return;
+            }
+            [tour note:switched ? @"popular from Home" : @"popular by its link"];
+            [tour wait:kPDTOpening
+                 until:^BOOL { return PDTCompatResponseCount(PDTPopularAnswers()) > before; }
+                  then:^(BOOL ready) {
+                if (!ready) {
+                    opened(@"Popular did not open");
+                    return;
+                }
+                [tour page:PDTMainList(PDTTopController().view) left:2 wait:kPDTPage then:^{ opened(nil); }];
+            }];
+        }];
+    };
+    step.shows = ^BOOL { return PDTCompatResponseCount(PDTPopularAnswers()) > before; };
+    step.close = ^{
+        if (switched) PDTTell(PDTHomeScreen(), @"selectForYouFeed");
+        [tour goHome];
+    };
+    return step;
+}
+
+// A long press on the You tab as Reddit receives one; what it opens is closed after.
+- (PDTTourStep *)youStep {
+    PDTTourStep *step = [self step:PDTScreenYou label:@"You tab" estimate:3.0];
+    __weak PDTTour *tour = self;
+    __block BOOL pressed = NO;
+    step.open = ^(void (^opened)(NSString *)) {
+        [tour goHomeThen:^{
+            pressed = PDTPressYouTab();
+            if (!pressed) {
+                opened(@"The You tab's long press was not found");
+                return;
+            }
+            [tour after:2.0 * kPDTSettle do:^{ opened(nil); }];
+        }];
+    };
+    step.shows = ^BOOL { return pressed; };
+    step.close = ^{ [tour goHome]; };
+    return step;
+}
+
 - (NSArray<PDTTourStep *> *)steps:(BOOL)everything {
     NSArray<PDTTourStep *> *all = @[ [self homeStep], [self postStep], [self inboxStep], [self menuStep],
-                                     [self returnStep] ];
+                                     [self returnStep], [self popularStep], [self youStep] ];
     NSMutableArray<PDTTourStep *> *kept = [NSMutableArray array];
     for (PDTTourStep *step in all) {
         if ([PDTProofScreen(step.screen) isEqualToString:kPDTClosed]) continue;

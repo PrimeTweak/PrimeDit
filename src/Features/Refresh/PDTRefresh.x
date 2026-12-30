@@ -6,7 +6,7 @@
 #import "PDTTabs.h"
 #import "PDTRefresh.h"
 
-// Refresh options (Reddit 2026.38): Home position, Home refresh and pull to refresh.
+// Refresh options (Reddit 2026.50): Home position, Home refresh and pull to refresh.
 
 static BOOL gKeepHomeFeed;
 static BOOL gConfirmHomeRefresh;
@@ -17,6 +17,7 @@ static BOOL gReplayingRefresh;
 static CFAbsoluteTime gHomeReturnTime;
 static CFAbsoluteTime gProgrammaticRefreshTime;
 static NSMutableSet<NSString *> *gInstalledRefreshHooks;
+static BOOL gHomeScreenWatched;
 static char kPDTRefreshObserver;
 
 static void PDTLoadRefreshPrefs(void) {
@@ -28,9 +29,79 @@ static void PDTLoadRefreshPrefs(void) {
 
 #pragma mark - Home refresh and pull to refresh
 
+#if PRIMEDIT_DEBUG
+#pragma mark - Home on return
+
+// What Reddit did in the 20 s after Home came back, by tab or from the background: which of
+// its reload paths ran and whether Home's feed came again from the server.
+static const CFTimeInterval kPDTHomeWatch = 20.0;
+static const NSUInteger kPDTHomeMostLines = 30;
+static NSMutableArray<NSString *> *gHomeLines;
+static CFAbsoluteTime gHomeEventStart;
+static NSString *gHomeEventHow;
+
+static void PDTHomeReturned(NSString *how) {
+    gHomeEventStart = CFAbsoluteTimeGetCurrent();
+    gHomeEventHow = how;
+}
+
+static void PDTHomeEvent(NSString *what) {
+    CFTimeInterval after = CFAbsoluteTimeGetCurrent() - gHomeEventStart;
+    if (!gHomeEventHow || after > kPDTHomeWatch) return;
+    NSString *line = [NSString stringWithFormat:@"%@ +%.1f s: %@", gHomeEventHow, after, what];
+    @synchronized (gHomeLines) {
+        [gHomeLines addObject:line];
+        if (gHomeLines.count > kPDTHomeMostLines) [gHomeLines removeObjectAtIndex:0];
+    }
+}
+
+void PDTCompatHomeFeedAnswered(NSString *operation, BOOL fromTop) {
+    PDTHomeEvent([NSString stringWithFormat:@"%@ answered %@", operation,
+                                            fromTop ? @"from the top of the feed" : @"one more page"]);
+}
+
+NSString *PDTCompatHomeReturnText(void) {
+    NSString *watch = gHomeScreenWatched ? @"Home screen reload: watched" : @"Home screen reload: not found yet";
+    @synchronized (gHomeLines) {
+        return [[@[ watch ] arrayByAddingObjectsFromArray:gHomeLines] componentsJoinedByString:@"\n"];
+    }
+}
+
+// Reddit's two other ways to reload Home, watched as they are, with what they were asked.
+static void PDTWatchHomeTargets(UITabBarController *tbc) {
+    Class cls = object_getClass(tbc);
+    SEL stale = NSSelectorFromString(@"homeViewControllerDidChangeNeedsRefresh:");
+    Method staleMethod = class_getInstanceMethod(cls, stale);
+    if (staleMethod && !strcmp(method_getTypeEncoding(staleMethod), "v24@0:8@16")) {
+        IMP original = method_getImplementation(staleMethod);
+        method_setImplementation(staleMethod, imp_implementationWithBlock(^(id receiver, id home) {
+            PDTHomeEvent(@"Home told the tab bar it needs a reload");
+            ((void (*)(id, SEL, id))original)(receiver, stale, home);
+        }));
+    }
+    SEL toHome = NSSelectorFromString(@"_switchToHomeWithForceMainFeed:refresh:animated:navigationCompletion:");
+    Method toHomeMethod = class_getInstanceMethod(cls, toHome);
+    if (toHomeMethod && !strcmp(method_getTypeEncoding(toHomeMethod), "v40@0:8B16@20B28@?32")) {
+        IMP original = method_getImplementation(toHomeMethod);
+        method_setImplementation(toHomeMethod, imp_implementationWithBlock(^(id receiver, BOOL main, id reason,
+                                                                             BOOL animated, id completion) {
+            PDTHomeEvent(reason ? @"The tab bar switched to Home with a reload reason"
+                                : @"The tab bar switched to Home without reloading");
+            ((void (*)(id, SEL, BOOL, id, BOOL, id))original)(receiver, toHome, main, reason, animated, completion);
+        }));
+    }
+}
+#endif
+
 void PDTNoteHomeTabSelection(UITabBarController *tbc, UIViewController *vc) {
     if (!tbc || !vc || vc == tbc.selectedViewController) return;
-    if (PDTIsHomeTab(vc) && !PDTIsHomeTab(tbc.selectedViewController)) gHomeReturnTime = CFAbsoluteTimeGetCurrent();
+    if (PDTIsHomeTab(vc) && !PDTIsHomeTab(tbc.selectedViewController)) {
+        gHomeReturnTime = CFAbsoluteTimeGetCurrent();
+        if (!gHomeScreenWatched) PDTInstallRefreshHooksIfNeeded();
+#if PRIMEDIT_DEBUG
+        PDTHomeReturned(@"back on Home");
+#endif
+    }
 }
 
 // Reloads fired within 2.5 s of switching back to Home are dropped.
@@ -170,8 +241,13 @@ typedef NS_ENUM(NSInteger, PDTRefreshHookKind) {
     PDTRefreshHookKeepFeed,
 };
 
-static BOOL PDTShouldHoldRefresh(id receiver, id argument, PDTRefreshHookKind kind, void (^proceed)(void)) {
+static BOOL PDTShouldHoldRefresh(id receiver, SEL sel, id argument, PDTRefreshHookKind kind, void (^proceed)(void)) {
     if (kind == PDTRefreshHookKeepFeed) {
+#if PRIMEDIT_DEBUG
+        BOOL held = gKeepHomeFeed && PDTHomeJustReturned() && !PDTIsUserPull(receiver);
+        PDTHomeEvent([NSString stringWithFormat:@"%@ %s%@", NSStringFromClass([receiver class]), sel_getName(sel),
+                                                held ? @" (held)" : @""]);
+#endif
         if (!PDTHomeJustReturned() || PDTIsUserPull(receiver)) return NO;
         if (!gKeepHomeFeed) {
             PDTCOMPAT_READY(PDTCompatKeepHomeFeed);
@@ -185,30 +261,30 @@ static BOOL PDTShouldHoldRefresh(id receiver, id argument, PDTRefreshHookKind ki
 }
 
 // Wraps a void method taking 0-2 object arguments that the class itself
-// implements; anything else is left untouched.
-static void PDTSwizzleRefreshMethod(Class cls, SEL sel, PDTRefreshHookKind kind) {
-    if (!cls || !sel) return;
+// implements; anything else is left untouched. YES once the method is wrapped.
+static BOOL PDTSwizzleRefreshMethod(Class cls, SEL sel, PDTRefreshHookKind kind) {
+    if (!cls || !sel) return NO;
     Method method = class_getInstanceMethod(cls, sel);
-    if (!method) return;
+    if (!method) return NO;
     Class superclass = class_getSuperclass(cls);
     Method inherited = superclass ? class_getInstanceMethod(superclass, sel) : NULL;
-    if (inherited && method_getImplementation(inherited) == method_getImplementation(method)) return;
+    if (inherited && method_getImplementation(inherited) == method_getImplementation(method)) return NO;
 
     const char *types = method_getTypeEncoding(method);
     unsigned argc = method_getNumberOfArguments(method);
-    if (!types || types[0] != 'v' || argc < 2 || argc > 4) return;
+    if (!types || types[0] != 'v' || argc < 2 || argc > 4) return NO;
     for (unsigned i = 2; i < argc; i++) {
         char *type = method_copyArgumentType(method, i);
         const char *p = type;
         while (p && *p && strchr("rnNoORV", *p)) p++;
         BOOL isObject = p && *p == '@';
         free(type);
-        if (!isObject) return;
+        if (!isObject) return NO;
     }
 
     NSString *token = [NSString stringWithFormat:@"%s|%s", class_getName(cls), sel_getName(sel)];
     @synchronized(gInstalledRefreshHooks) {
-        if ([gInstalledRefreshHooks containsObject:token]) return;
+        if ([gInstalledRefreshHooks containsObject:token]) return YES;
         [gInstalledRefreshHooks addObject:token];
     }
 
@@ -217,33 +293,48 @@ static void PDTSwizzleRefreshMethod(Class cls, SEL sel, PDTRefreshHookKind kind)
     if (argc == 2) {
         replacement = imp_implementationWithBlock(^(id receiver) {
             void (^call)(void) = ^{ ((void (*)(id, SEL))original)(receiver, sel); };
-            if (!PDTShouldHoldRefresh(receiver, nil, kind, call)) call();
+            if (!PDTShouldHoldRefresh(receiver, sel, nil, kind, call)) call();
         });
     } else if (argc == 3) {
         replacement = imp_implementationWithBlock(^(id receiver, id a) {
             void (^call)(void) = ^{ ((void (*)(id, SEL, id))original)(receiver, sel, a); };
-            if (!PDTShouldHoldRefresh(receiver, a, kind, call)) call();
+            if (!PDTShouldHoldRefresh(receiver, sel, a, kind, call)) call();
         });
     } else {
         replacement = imp_implementationWithBlock(^(id receiver, id a, id b) {
             void (^call)(void) = ^{ ((void (*)(id, SEL, id, id))original)(receiver, sel, a, b); };
-            if (!PDTShouldHoldRefresh(receiver, a, kind, call)) call();
+            if (!PDTShouldHoldRefresh(receiver, sel, a, kind, call)) call();
         });
     }
     method_setImplementation(method, replacement);
+    return YES;
+}
+
+// The class that really implements a method, walking up from cls.
+static Class PDTImplementer(Class cls, SEL sel) {
+    Method method = cls ? class_getInstanceMethod(cls, sel) : NULL;
+    if (!method) return Nil;
+    IMP imp = method_getImplementation(method);
+    while (class_getSuperclass(cls) && class_getMethodImplementation(class_getSuperclass(cls), sel) == imp)
+        cls = class_getSuperclass(cls);
+    return cls;
 }
 
 static void PDTInstallKeepFeedHooks(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        // Reddit 2026.50's FeedPresenter inherits fetchData: the class that implements it is wrapped.
         SEL fetch = NSSelectorFromString(@"fetchData");
-        PDTSwizzleRefreshMethod(NSClassFromString(@"FeedPresenter"), fetch, PDTRefreshHookKeepFeed);
+        PDTSwizzleRefreshMethod(PDTImplementer(NSClassFromString(@"FeedPresenter"), fetch), fetch, PDTRefreshHookKeepFeed);
         Class bridged = NSClassFromString(@"_TtC20FeedKit_LegacyBridge25BridgedFeedViewController");
         PDTSwizzleRefreshMethod(bridged, fetch, PDTRefreshHookKeepFeed);
         PDTSwizzleRefreshMethod(bridged, NSSelectorFromString(@"triggerRefreshWithReason:"), PDTRefreshHookKeepFeed);
-        PDTSwizzleRefreshMethod(NSClassFromString(@"_TtC9Home_Impl24HomeScreenViewController"),
-                                NSSelectorFromString(@"refreshActiveFeedWithReason:"), PDTRefreshHookKeepFeed);
     });
+    // Home's own screen may only be ready once Home has shown, so it is tried until wrapped.
+    if (!gHomeScreenWatched)
+        gHomeScreenWatched = PDTSwizzleRefreshMethod(NSClassFromString(@"_TtC9Home_Impl24HomeScreenViewController"),
+                                                     NSSelectorFromString(@"refreshActiveFeedWithReason:"),
+                                                     PDTRefreshHookKeepFeed);
 }
 
 // Reddit's refresh controls first, then every app class implementing a
@@ -290,6 +381,10 @@ static void PDTInstallPullToRefreshHooks(void) {
 void PDTInstallRefreshHooksIfNeeded(void) {
     if (gKeepHomeFeed || PRIMEDIT_DEBUG) PDTInstallKeepFeedHooks();
     if (gConfirmPullToRefresh || PRIMEDIT_DEBUG) PDTInstallPullToRefreshHooks();
+#if PRIMEDIT_DEBUG
+    static dispatch_once_t once;
+    if (gMainTabBar) dispatch_once(&once, ^{ PDTWatchHomeTargets(gMainTabBar); });
+#endif
 }
 
 // Holds a second tap on Home until the refresh is confirmed; YES when held.
@@ -331,6 +426,15 @@ static void PDTRefreshPrefsChanged(CFNotificationCenterRef center, void *observe
 %ctor {
     gInstalledRefreshHooks = [NSMutableSet set];
     PDTLoadRefreshPrefs();
+#if PRIMEDIT_DEBUG
+    gHomeLines = [NSMutableArray array];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillEnterForegroundNotification
+                                                    object:nil
+                                                     queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(NSNotification *note) {
+        PDTHomeReturned(@"Reddit back on screen");
+    }];
+#endif
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), &kPDTRefreshObserver,
                                     PDTRefreshPrefsChanged, CFSTR(kPrimeDitPrefsNotification), NULL,
                                     CFNotificationSuspensionBehaviorCoalesce);

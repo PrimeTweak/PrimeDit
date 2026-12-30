@@ -27,6 +27,7 @@ static NSMutableDictionary<NSNumber *, NSNumber *> *gTabs;
 static NSString *gBestPost;
 static NSInteger gBestComments = -1;
 static NSMutableArray<NSString *> *gLog;
+static NSMutableSet<NSString *> *gPathsNoted;
 
 #pragma mark - Proofs
 
@@ -58,6 +59,32 @@ void PDTCompatFail(PDTCompatOption option, NSString *detail) {
 void PDTCompatPass(PDTCompatOption option) {
     if (option <= PDTCompatOptionNone || option >= PDTCompatOptionCount) return;
     PDTProofUnfail(PDTCompatProof(option));
+}
+
+#pragma mark - Paths
+
+NSArray<NSString *> *PDTCompatPaths(PDTCompatOption option) {
+    switch (option) {
+        case PDTCompatPromoted: return @[ @"feed", @"post page", @"ad slots" ];
+        case PDTCompatAIAnswers: return @[ @"feed", @"post page", @"summaries" ];
+        case PDTCompatAwards: return @[ @"posts", @"comments", @"models" ];
+        default: return @[];
+    }
+}
+
+NSString *PDTCompatPathProof(PDTCompatOption option, NSString *path) {
+    return [NSString stringWithFormat:@"%@ \u00b7 %@", PDTCompatProof(option), path];
+}
+
+// Each place is written once per launch; the rest only cost time.
+void PDTCompatNotePath(PDTCompatOption option, NSString *path) {
+    if (!path || ![PDTCompatPaths(option) containsObject:path]) return;
+    NSString *name = PDTCompatPathProof(option, path);
+    @synchronized (gLock) {
+        if ([gPathsNoted containsObject:name]) return;
+        [gPathsNoted addObject:name];
+    }
+    PDTProofNote(PDTProofActed, name);
 }
 
 #pragma mark - The log of Record activity
@@ -398,6 +425,7 @@ __attribute__((constructor)) static void PDTCompatInit(void) {
     gFieldPresent = [NSMutableDictionary dictionary];
     gTabs = [NSMutableDictionary dictionary];
     gLog = [NSMutableArray array];
+    gPathsNoted = [NSMutableSet set];
     PDTCompatRecording = PDTPrefBool(kPrimeDitRecordActivity, NO);
 
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), &gLock, PDTCompatPrefsChanged,

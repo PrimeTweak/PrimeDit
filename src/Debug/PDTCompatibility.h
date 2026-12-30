@@ -54,6 +54,12 @@ FOUNDATION_EXPORT void PDTCompatNote(PDTCompatOption option, BOOL acted);
 FOUNDATION_EXPORT void PDTCompatFail(PDTCompatOption option, NSString *detail);
 FOUNDATION_EXPORT void PDTCompatPass(PDTCompatOption option);
 
+// The places an option acts in when it has several, as the report names them; empty otherwise.
+FOUNDATION_EXPORT NSArray<NSString *> *PDTCompatPaths(PDTCompatOption option);
+FOUNDATION_EXPORT NSString *PDTCompatPathProof(PDTCompatOption option, NSString *path);
+// The option acted or was ready in one of its places; other places are ignored.
+FOUNDATION_EXPORT void PDTCompatNotePath(PDTCompatOption option, NSString *path);
+
 // One line of the Record activity log.
 FOUNDATION_EXPORT void PDTCompatLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 FOUNDATION_EXPORT NSString *PDTCompatLogText(void);
@@ -96,6 +102,16 @@ FOUNDATION_EXPORT NSString *PDTCompatLeftMenuSeen(void);
             PDTCompatLog(@"%@: %@", PDTCompatProof(option), [NSString stringWithFormat:__VA_ARGS__]); \
     } while (0)
 #define PDTCOMPAT_READY(option) PDTCompatNote((option), NO)
+#define PDTCOMPAT_ACTED_ON(option, path, ...)  \
+    do {                                       \
+        PDTCompatNotePath((option), (path));   \
+        PDTCOMPAT_ACTED((option), __VA_ARGS__); \
+    } while (0)
+#define PDTCOMPAT_READY_ON(option, path)     \
+    do {                                     \
+        PDTCompatNotePath((option), (path)); \
+        PDTCompatNote((option), NO);         \
+    } while (0)
 #define PDTCOMPAT_FAIL(option, ...) PDTCompatFail((option), [NSString stringWithFormat:__VA_ARGS__])
 #define PDTCOMPAT_PASS(option) PDTCompatPass(option)
 #define PDTCOMPAT_RESPONSE(operation) PDTCompatRecordResponse(operation)
@@ -107,6 +123,12 @@ FOUNDATION_EXPORT NSString *PDTCompatLeftMenuSeen(void);
     } while (0)
 #define PDTCOMPAT_READY(option) \
     do {                        \
+    } while (0)
+#define PDTCOMPAT_ACTED_ON(option, path, ...) \
+    do {                                      \
+    } while (0)
+#define PDTCOMPAT_READY_ON(option, path) \
+    do {                                 \
     } while (0)
 #define PDTCOMPAT_FAIL(option, ...) \
     do {                            \

@@ -7,7 +7,6 @@
 #if PRIMEDIT_DEBUG
 
 typedef NS_ENUM(NSInteger, PDTProofKind) {
-    PDTProofAsked,  // Reddit reached the hook.
     PDTProofReady,  // The option is off and would have changed something.
     PDTProofActed,  // The option changed something.
 };
