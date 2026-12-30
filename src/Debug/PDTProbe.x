@@ -1,4 +1,5 @@
 #import "PDTProbe.h"
+#import "PDTSingleHome.h"
 
 #if PRIMEDIT_DEBUG
 
@@ -17,15 +18,10 @@ static NSMutableOrderedSet<NSString *> *gExperiences;
 static NSMutableSet<NSString *> *gFollowed;
 static NSMutableDictionary<NSString *, NSMutableDictionary *> *gFeeds;
 static NSMutableArray<NSString *> *gFeedOrder;
-static NSString *gLastFeed;
-static CFAbsoluteTime gLastFeedTime;
-static CFAbsoluteTime gTapTime;
-static NSMutableArray<NSString *> *gCounts;
-static NSMutableSet<NSString *> *gCountPlaces;
 static NSMutableArray<NSString *> *gScreens;
 static NSMutableSet<NSString *> *gScreenKeys;
 static NSMutableArray<NSString *> *gViews;
-static NSMutableArray<NSString *> *gHomeTabs;
+static NSMutableArray<NSString *> *gHome;
 
 // The experiments behind Home's bar and behind the new cards, pop-ups and counts.
 static NSArray<NSString *> *PDTProbeExperiments(void) {
@@ -183,6 +179,13 @@ static NSString *PDTProbeVariables(NSString *body) {
         BOOL cursor = [lower containsString:@"after"] || [lower containsString:@"cursor"];
         [parts addObject:[NSString stringWithFormat:@"%@=%@", key, cursor ? @"\u2026" : PDTProbeBrief(variables[key])]];
     }
+    NSDictionary *context = variables[@"feedContextInput"];
+    if ([context isKindOfClass:NSDictionary.class]) {
+        for (NSString *key in @[ @"experimentOverrides", @"homeVariant" ]) {
+            NSString *asked = context[key] ? PDTProbeCompact(context[key]) : @"absent";
+            [parts insertObject:[NSString stringWithFormat:@"%@=%@", key, asked] atIndex:0];
+        }
+    }
     return [parts componentsJoinedByString:@" "];
 }
 
@@ -265,39 +268,12 @@ static void PDTProbeFeedAnswer(NSString *operation, NSString *body, NSDictionary
         NSMutableArray *kept = stats[@"posts"];
         for (NSArray *post in posts)
             if (kept.count < kPDTProbeMostPosts) [kept addObject:post];
-        gLastFeed = [NSString stringWithFormat:@"%@ (%@)", operation, variables];
-        gLastFeedTime = CFAbsoluteTimeGetCurrent();
-    }
-}
-
-// Where an answer carries views, shares or social proof, once per place.
-static void PDTProbeNoteCount(NSString *operation, NSString *path, NSString *key, id value) {
-    NSString *lower = key.lowercaseString;
-    if (![lower containsString:@"socialproof"] && ![lower containsString:@"viewcount"] &&
-            ![lower containsString:@"sharecount"])
-        return;
-    NSString *place = [NSString stringWithFormat:@"%@ %@.%@", operation, path, key];
-    @synchronized (gProbeLock) {
-        if ([gCountPlaces containsObject:place] || gCounts.count >= 40) return;
-        [gCountPlaces addObject:place];
-        [gCounts addObject:[NSString stringWithFormat:@"%@ = %@", place, PDTProbeBrief(value)]];
     }
 }
 
 void PDTProbeAnswer(NSString *operation, NSString *body, NSDictionary *json) {
-    PDTProbeWalk(json, @"", 0, ^(NSDictionary *dict, NSString *path) {
-        [dict enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
-            if ([key isKindOfClass:NSString.class]) PDTProbeNoteCount(operation, path, key, value);
-        }];
-    });
     PDTProbeFindFollowed(json, NO);
     if (PDTProbeIsFeed(operation)) PDTProbeFeedAnswer(operation, body, json);
-}
-
-NSString *PDTProbeLastFeed(void) {
-    @synchronized (gProbeLock) {
-        return gLastFeed ?: @"none yet";
-    }
 }
 
 #pragma mark - Home's bar
@@ -308,144 +284,24 @@ static NSString *PDTProbeTextOf(UIView *view) {
     return view.isAccessibilityElement ? view.accessibilityLabel : nil;
 }
 
-// The visible views with words in the top of the window, where Home keeps its bar.
-static NSArray<UIView *> *PDTProbeBarViews(UIView *root) {
-    UIWindow *window = root.window;
-    NSMutableArray<UIView *> *found = [NSMutableArray array];
+// The feeds Home's bar offers, by the names of its tabs.
+static NSString *PDTProbeTabs(UIWindow *window) {
+    Class tab = NSClassFromString(@"_TtC13RPLComponents6RPLTab");
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
     NSMutableArray<UIView *> *queue = window ? [NSMutableArray arrayWithObject:window] : [NSMutableArray array];
-    for (NSUInteger index = 0; index < queue.count && index < 6000; index++) {
+    for (NSUInteger index = 0; tab && index < queue.count && index < 6000; index++) {
         UIView *view = queue[index];
         if (view.hidden || view.alpha < 0.01) continue;
-        CGRect frame = [view convertRect:view.bounds toView:window];
-        if (CGRectGetMinY(frame) > 260.0) continue;
-        if (CGRectGetMaxY(frame) > 44.0 && PDTProbeTextOf(view).length) [found addObject:view];
-        if ([view isKindOfClass:UISegmentedControl.class]) [found addObject:view];
+        if (CGRectGetMinY([view convertRect:view.bounds toView:window]) > 260.0) continue;
+        if ([view isKindOfClass:tab]) [names addObject:view.accessibilityLabel ?: @"unnamed"];
         [queue addObjectsFromArray:view.subviews];
     }
-    return found;
+    return names.count ? [names componentsJoinedByString:@" \u00b7 "] : @"none";
 }
 
-NSString *PDTProbeHomeBar(UIView *root) {
-    NSMutableOrderedSet<NSString *> *words = [NSMutableOrderedSet orderedSet];
-    for (UIView *view in PDTProbeBarViews(root)) {
-        if ([view isKindOfClass:UISegmentedControl.class]) {
-            UISegmentedControl *segments = (UISegmentedControl *)view;
-            for (NSUInteger index = 0; index < segments.numberOfSegments; index++)
-                [words addObject:[segments titleForSegmentAtIndex:index] ?: @"?"];
-        } else {
-            [words addObject:[NSString stringWithFormat:@"%@ (%@)", PDTProbeTextOf(view),
-                                                        NSStringFromClass(view.class)]];
-        }
-        if (words.count >= 14) break;
-    }
-    return words.count ? [words.array componentsJoinedByString:@" \u00b7 "] : @"nothing readable";
-}
-
-// A tap as Reddit receives one, ended on the view that was tapped.
-@interface PDTProbeTap : UITapGestureRecognizer
-@property(nonatomic, weak) UIView *tappedView;
-@end
-
-@implementation PDTProbeTap
-- (UIGestureRecognizerState)state {
-    return UIGestureRecognizerStateEnded;
-}
-
-- (UIView *)view {
-    return self.tappedView;
-}
-
-- (CGPoint)locationInView:(UIView *)view {
-    UIView *tapped = self.tappedView;
-    return [tapped convertPoint:CGPointMake(CGRectGetMidX(tapped.bounds), CGRectGetMidY(tapped.bounds)) toView:view];
-}
-@end
-
-// Hands a tap to every target of a tap gesture, read from UIKit's own list.
-static BOOL PDTProbeFireTap(UIGestureRecognizer *gesture, UIView *view) {
-    BOOL fired = NO;
-    @try {
-        Ivar list = class_getInstanceVariable(UIGestureRecognizer.class, "_targets");
-        id entries = list ? object_getIvar(gesture, list) : nil;
-        if (![entries isKindOfClass:NSArray.class]) return NO;
-        for (id entry in (NSArray *)entries) {
-            Ivar targetIvar = class_getInstanceVariable(object_getClass(entry), "_target");
-            Ivar actionIvar = class_getInstanceVariable(object_getClass(entry), "_action");
-            id target = targetIvar ? object_getIvar(entry, targetIvar) : nil;
-            if (!target || !actionIvar) continue;
-            SEL action = *(SEL *)((uint8_t *)(__bridge void *)entry + ivar_getOffset(actionIvar));
-            if (!action || ![target respondsToSelector:action]) continue;
-            PDTProbeTap *tap = [[PDTProbeTap alloc] initWithTarget:nil action:NULL];
-            tap.tappedView = view;
-            ((void (*)(id, SEL, id))objc_msgSend)(target, action, tap);
-            fired = YES;
-        }
-    } @catch (NSException *problem) {
-        return fired;
-    }
-    return fired;
-}
-
-// Chooses the item by that name the way its kind of view is chosen; says how, or nil.
-static NSString *PDTProbeChoose(UIView *view, NSString *name) {
-    if ([view isKindOfClass:UISegmentedControl.class]) {
-        UISegmentedControl *segments = (UISegmentedControl *)view;
-        for (NSUInteger index = 0; index < segments.numberOfSegments; index++) {
-            if ([[segments titleForSegmentAtIndex:index] caseInsensitiveCompare:name] != NSOrderedSame) continue;
-            segments.selectedSegmentIndex = (NSInteger)index;
-            [segments sendActionsForControlEvents:UIControlEventValueChanged];
-            return [@"segmented control " stringByAppendingString:NSStringFromClass(view.class)];
-        }
-        return nil;
-    }
-    if ([PDTProbeTextOf(view) caseInsensitiveCompare:name] != NSOrderedSame) return nil;
-    NSUInteger hops = 0;
-    for (UIView *up = view; up && hops < 6; up = up.superview, hops++) {
-        NSString *kind = NSStringFromClass(up.class);
-        if ([up isKindOfClass:UIControl.class]) {
-            UIControl *control = (UIControl *)up;
-            BOOL primary = (control.allControlEvents & UIControlEventPrimaryActionTriggered) != 0;
-            [control sendActionsForControlEvents:primary ? UIControlEventPrimaryActionTriggered
-                                                         : UIControlEventTouchUpInside];
-            return [@"control " stringByAppendingString:kind];
-        }
-        if ([up isKindOfClass:UICollectionViewCell.class]) {
-            UIView *list = up.superview;
-            while (list && ![list isKindOfClass:UICollectionView.class]) list = list.superview;
-            UICollectionView *collection = (UICollectionView *)list;
-            NSIndexPath *item = [collection indexPathForCell:(UICollectionViewCell *)up];
-            SEL pick = @selector(collectionView:didSelectItemAtIndexPath:);
-            if (!item || ![collection.delegate respondsToSelector:pick]) continue;
-            [collection selectItemAtIndexPath:item animated:NO scrollPosition:UICollectionViewScrollPositionNone];
-            [collection.delegate collectionView:collection didSelectItemAtIndexPath:item];
-            return [@"collection cell " stringByAppendingString:kind];
-        }
-        for (UIGestureRecognizer *gesture in up.gestureRecognizers)
-            if ([gesture isKindOfClass:UITapGestureRecognizer.class] && PDTProbeFireTap(gesture, up))
-                return [@"tap gesture on " stringByAppendingString:kind];
-    }
-    return [view accessibilityActivate] ? [@"accessibility on " stringByAppendingString:NSStringFromClass(view.class)]
-                                        : nil;
-}
-
-NSString *PDTProbeTapHomeTab(UIView *root, NSString *name) {
-    for (UIView *view in PDTProbeBarViews(root)) {
-        NSString *how = PDTProbeChoose(view, name);
-        if (!how) continue;
-        gTapTime = CFAbsoluteTimeGetCurrent();
-        return how;
-    }
-    return nil;
-}
-
-void PDTProbeNoteHomeTabs(NSString *line) {
-    PDTProbeAdd(gHomeTabs, [NSString stringWithFormat:@"%@ \u00b7 %@", PDTProbeSince(), line]);
-}
-
-BOOL PDTProbeHomeTabsDone(void) {
-    @synchronized (gProbeLock) {
-        return gTapTime > 0 && gLastFeedTime > gTapTime;
-    }
+void PDTProbeNoteHome(UIWindow *window) {
+    PDTProbeAdd(gHome, [NSString stringWithFormat:@"%@ \u00b7 tabs in Home's bar: %@", PDTProbeSince(),
+                                                  PDTProbeTabs(window)]);
 }
 
 #pragma mark - Screens and views
@@ -583,14 +439,13 @@ static NSString *PDTProbeOverlaps(NSDictionary<NSString *, NSMutableDictionary *
 NSString *PDTProbeReport(void) {
     NSMutableString *text = [NSMutableString string];
     @synchronized (gProbeLock) {
-        [text appendString:@"\n--- probe: Home feeds ---\n"];
+        [text appendFormat:@"\n--- probe: Home ---\n%@\n%@\n", PDTSingleHomeText(),
+                           gHome.count ? [gHome componentsJoinedByString:@"\n"] : @"not checked yet"];
         for (NSString *operation in gFeedOrder)
             [text appendFormat:@"%@\n", PDTProbeFeedText(operation, gFeeds[operation], gFollowed)];
         NSString *overlaps = PDTProbeOverlaps(gFeeds, gFeedOrder);
         if (overlaps.length) [text appendFormat:@"%@\n", overlaps];
         [text appendFormat:@"followed communities known: %lu\n", (unsigned long)gFollowed.count];
-        NSString *tabs = gHomeTabs.count ? [gHomeTabs componentsJoinedByString:@"\n"] : @"not visited yet";
-        [text appendFormat:@"\n--- probe: Home tabs ---\n%@\n", tabs];
         [text appendString:@"\n--- probe: experiments ---\n"];
         for (NSString *name in PDTProbeExperiments())
             [text appendFormat:@"%@: %@\n", name, gExperiments[name] ?: @"not seen"];
@@ -598,8 +453,6 @@ NSString *PDTProbeReport(void) {
             [text appendFormat:@"read %@ \u00d7%@\n", operation, gExperimentAnswers[operation]];
         if (gExperiences.count)
             [text appendFormat:@"UX experiences: %@\n", [gExperiences.array componentsJoinedByString:@", "]];
-        [text appendFormat:@"\n--- probe: counts in answers ---\n%@\n",
-                           gCounts.count ? [gCounts componentsJoinedByString:@"\n"] : @"none seen"];
         [text appendFormat:@"\n--- probe: screens presented ---\n%@\n",
                            gScreens.count ? [gScreens componentsJoinedByString:@"\n"] : @"none"];
         [text appendFormat:@"\n--- probe: views ---\n%@\n",
@@ -617,12 +470,10 @@ NSString *PDTProbeReport(void) {
     gFollowed = [NSMutableSet set];
     gFeeds = [NSMutableDictionary dictionary];
     gFeedOrder = [NSMutableArray array];
-    gCounts = [NSMutableArray array];
-    gCountPlaces = [NSMutableSet set];
     gScreens = [NSMutableArray array];
     gScreenKeys = [NSMutableSet set];
     gViews = [NSMutableArray array];
-    gHomeTabs = [NSMutableArray array];
+    gHome = [NSMutableArray array];
     %init;
 }
 

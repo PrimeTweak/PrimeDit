@@ -25,7 +25,6 @@ NSString *const PDTScreenMenu = @"menu";
 NSString *const PDTScreenReturn = @"return";
 NSString *const PDTScreenPopular = @"popular";
 NSString *const PDTScreenYou = @"you";
-NSString *const PDTScreenHomeTabs = @"home tabs";
 NSString *const PDTDataSection = @"Reddit data";
 
 static NSString *const kPDTTraffic = @"traffic";
@@ -452,7 +451,6 @@ NSArray<NSString *> *PDTCheckOwed(NSString *screen) {
     }
     if ([screen isEqualToString:PDTScreenPopular] && !PDTProofCount(PDTProofActed, @[ @"data PopularFeedSdui" ]))
         [owed addObject:@"Popular feed"];
-    if ([screen isEqualToString:PDTScreenHomeTabs] && !PDTProbeHomeTabsDone()) [owed addObject:@"Home tabs"];
     return owed;
 }
 

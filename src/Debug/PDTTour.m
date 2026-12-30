@@ -27,11 +27,6 @@ static NSArray<NSString *> *PDTPostAnswers(void) {
 static NSArray<NSString *> *PDTPopularAnswers(void) {
     return @[ @"PopularFeedSdui" ];
 }
-// The feeds a tab of Home's bar may bring.
-static NSArray<NSString *> *PDTHomeTabAnswers(void) {
-    return @[ @"FollowingFeed", @"HomeFeedSdui", @"HomeFeedSduiBg", @"NewsFeedSdui" ];
-}
-
 static const NSTimeInterval kPDTSettle = 0.4;
 static const NSTimeInterval kPDTPoll = 0.25;
 // How long a screen gets to open, then to bring its proofs once it shows. A feed
@@ -270,14 +265,98 @@ static CGFloat PDTWidth(NSString *text, UIFont *font) {
     return ceil([text sizeWithAttributes:@{NSFontAttributeName : font}].width);
 }
 
-// Out of sight over the top of the screen, its shadow included.
-static CGAffineTransform PDTAbove(UIView *pill) {
-    return CGAffineTransformMakeTranslation(0.0, -pill.center.y - pill.bounds.size.height / 2.0 - 14.0);
+// Slides a message in from the top or back out, the way Reddit moves its toast at the bottom.
+static void PDTSlide(UIView *message, BOOL enters, void (^done)(BOOL finished)) {
+    dispatch_block_t away = ^{
+        message.alpha = 0.0;
+        message.transform = CGAffineTransformMakeTranslation(0.0, -message.bounds.size.height);
+    };
+    if (enters) away();
+    [UIView animateWithDuration:0.25 delay:0.0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        if (!enters) {
+            away();
+            return;
+        }
+        message.alpha = 1.0;
+        message.transform = CGAffineTransformIdentity;
+    } completion:done];
 }
 
-static void PDTSlide(dispatch_block_t move, void (^done)(BOOL finished)) {
-    [UIView animateWithDuration:0.8 delay:0.0 usingSpringWithDamping:1.0 initialSpringVelocity:0.0
-                        options:UIViewAnimationOptionAllowUserInteraction animations:move completion:done];
+#pragma mark - Reddit's toast
+
+// The part of Reddit's own toasts the check asks for, by the names Reddit gives them.
+@protocol PDTToastContent <NSObject>
++ (id<PDTToastContent>)configurationWithMessage:(NSString *)message toastType:(NSInteger)type;
+@property(nonatomic) NSTimeInterval autoDismissDelay;
+@property(nonatomic, strong) id rightButtonAction;
+@end
+
+@protocol PDTToastButton <NSObject>
++ (id)actionWithTitle:(NSString *)title handler:(dispatch_block_t)handler;
+@end
+
+@protocol PDTToastController <NSObject>
++ (id<PDTToastController>)defaultController;
+- (void)showToastWithConfiguration:(id<PDTToastContent>)content;
+- (void)dismissToast:(BOOL)animated;
+@end
+
+// Reddit's number for the toast of its current design.
+static const NSInteger kPDTToastType = 4;
+// Holds Reddit's version while Reddit makes a toast. Still there the next time, Reddit closed
+// doing so, and the check shows its own message instead.
+static NSString *const kPDTToastKey = @"primedit_check_toast";
+
+static id<PDTToastController> PDTToasts(void) {
+    Class<PDTToastController> toasts = NSClassFromString(@"_TtC8RedditUI18RUIToastController");
+    return [(id)toasts respondsToSelector:@selector(defaultController)] ? [toasts defaultController] : nil;
+}
+
+// Has Reddit show its toast, then returns it; nil where this Reddit makes them another way.
+static UIView *PDTRedditToast(NSString *text, NSString *button, dispatch_block_t tapped) {
+    Class kind = NSClassFromString(@"_TtC8RedditUI15RPLToastWrapper");
+    Class<PDTToastContent> contents = NSClassFromString(@"_TtC8RedditUI21RUIToastConfiguration");
+    Class<PDTToastButton> buttons = NSClassFromString(@"_TtC8RedditUI14RUIToastAction");
+    id<PDTToastController> toasts = PDTToasts();
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if ([[defaults stringForKey:kPDTToastKey] isEqualToString:PDTRedditVersion()]) return nil;
+    if (!kind || ![(id)contents respondsToSelector:@selector(configurationWithMessage:toastType:)] ||
+            ![(id)buttons respondsToSelector:@selector(actionWithTitle:handler:)] ||
+            ![toasts respondsToSelector:@selector(showToastWithConfiguration:)])
+        return nil;
+    [defaults setObject:PDTRedditVersion() forKey:kPDTToastKey];
+    id<PDTToastContent> content = [contents configurationWithMessage:text toastType:kPDTToastType];
+    // Without a delay, Reddit leaves the toast up.
+    content.autoDismissDelay = 0.0;
+    content.rightButtonAction = [buttons actionWithTitle:button handler:tapped];
+    [toasts showToastWithConfiguration:content];
+    [defaults removeObjectForKey:kPDTToastKey];
+
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithArray:PDTMainWindow().windowScene.windows ?: @[]];
+    for (NSUInteger index = 0; index < queue.count && index < 6000; index++) {
+        if ([queue[index] isKindOfClass:kind]) return queue[index];
+        [queue addObjectsFromArray:queue[index].subviews];
+    }
+    [toasts dismissToast:NO];
+    return nil;
+}
+
+// What Reddit made of the toast, for the copied report.
+static NSString *PDTToastText(UIView *toast) {
+    NSMutableArray<NSString *> *parts = [NSMutableArray arrayWithObject:NSStringFromCGRect(toast.frame)];
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:toast];
+    for (NSUInteger index = 0; index < queue.count && index < 200; index++) {
+        UIView *view = queue[index];
+        if (view.hidden || view.alpha < 0.01) continue;
+        if ([view isKindOfClass:UILabel.class] && ((UILabel *)view).text.length) {
+            UILabel *label = (UILabel *)view;
+            [parts addObject:[NSString stringWithFormat:@"\u201c%@\u201d %@ %.0f %@", label.text, label.font.fontName,
+                                                        label.font.pointSize,
+                                                        NSStringFromCGRect([label convertRect:label.bounds toView:toast])]];
+        }
+        [queue addObjectsFromArray:view.subviews];
+    }
+    return [@"toast " stringByAppendingString:[parts componentsJoinedByString:@" \u00b7 "]];
 }
 
 // Rounded to 5 seconds, since what Reddit loads makes it vary.
@@ -313,7 +392,8 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     NSUInteger _generation;
     NSDate *_started;
     NSMutableArray<NSString *> *_journal;
-    UIView *_pill;
+    // The message on screen: Reddit's toast, or the check's own pill and its line of text.
+    UIView *_message;
     UILabel *_line;
 }
 
@@ -354,20 +434,68 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     if (line.length) [_journal addObject:[@"  " stringByAppendingString:line]];
 }
 
-// A message at the top of the screen, in Reddit's font, that slides in and out.
+// The check's window over Reddit, which holds its message at the top of the screen.
 - (void)showCover {
     UIWindowScene *scene = PDTMainWindow().windowScene;
     if (scene == nil) return;
     gCover = [[PDTTourWindow alloc] initWithWindowScene:scene];
     gCover.windowLevel = UIWindowLevelAlert + 1.0;
     gCover.backgroundColor = UIColor.clearColor;
+    gCover.hidden = NO;
+}
 
+// Says what the check is doing. Reddit makes a new toast for each line, set in the place of
+// the last one; the pill only changes its words.
+- (void)say:(NSString *)text {
+    if (gCover == nil) return;
+    BOOL first = _message == nil;
+    CGFloat height = _message.bounds.size.height;
+    if (_line == nil) {
+        [_message removeFromSuperview];
+        __weak PDTTour *tour = self;
+        NSString *line = [@"Checking options \u00b7 " stringByAppendingString:text];
+        _message = PDTRedditToast(line, @"Cancel", ^{ [tour cancelTapped]; });
+        if (_message) {
+            [self holdToast];
+        } else {
+            [self makePill];
+            [self note:@"Reddit's toast was not found, the check shows its own message"];
+        }
+    }
+    _line.text = text;
+    [gCover layoutIfNeeded];
+    if (_line == nil && _message.bounds.size.height != height) [self note:PDTToastText(_message)];
+    if (first) PDTSlide(_message, YES, nil);
+}
+
+// Moves Reddit's toast from the bottom of its window to the top of the check's, where a swipe
+// no longer closes it.
+- (void)holdToast {
+    UIView *toast = _message;
+    [toast removeFromSuperview];
+    [toast.layer removeAllAnimations];
+    toast.alpha = 1.0;
+    toast.transform = CGAffineTransformIdentity;
+    for (UIGestureRecognizer *swipe in toast.gestureRecognizers) swipe.enabled = NO;
+    toast.translatesAutoresizingMaskIntoConstraints = NO;
+    [gCover addSubview:toast];
+    // Reddit's own margins; on an iPad its toast keeps the width Reddit gave it.
+    NSLayoutConstraint *left = [toast.leadingAnchor constraintEqualToAnchor:gCover.leadingAnchor constant:16.0];
+    left.priority = UILayoutPriorityRequired - 1.0;
+    [NSLayoutConstraint activateConstraints:@[
+        left,
+        [toast.centerXAnchor constraintEqualToAnchor:gCover.centerXAnchor],
+        [toast.topAnchor constraintEqualToAnchor:gCover.safeAreaLayoutGuide.topAnchor constant:8.0],
+    ]];
+}
+
+// The check's own message, for a Reddit whose toast it cannot reach.
+- (void)makePill {
     UILabel *title = [[UILabel alloc] init];
     title.text = @"Checking options";
     title.font = PDTFont(14.0, YES);
     _line = [[UILabel alloc] init];
     _line.font = PDTFont(14.0, NO);
-    _line.text = @" ";
     UIStackView *words = [[UIStackView alloc] initWithArrangedSubviews:@[ title, _line ]];
     words.axis = UILayoutConstraintAxisVertical;
     words.spacing = 3.0;
@@ -385,47 +513,46 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     row.spacing = 11.0;
     row.translatesAutoresizingMaskIntoConstraints = NO;
 
-    _pill = [[UIView alloc] init];
-    _pill.backgroundColor = PDTShade(UIColor.whiteColor, [UIColor colorWithWhite:48.0 / 255.0 alpha:1.0]);
-    _pill.layer.cornerRadius = 26.0;
-    _pill.layer.shadowColor = UIColor.blackColor.CGColor;
-    _pill.layer.shadowOpacity = 0.08;
-    _pill.layer.shadowRadius = 14.0;
-    _pill.layer.shadowOffset = CGSizeMake(0.0, 4.0);
-    _pill.translatesAutoresizingMaskIntoConstraints = NO;
-    [_pill addSubview:row];
-    [gCover addSubview:_pill];
+    _message = [[UIView alloc] init];
+    _message.backgroundColor = PDTShade(UIColor.whiteColor, [UIColor colorWithWhite:48.0 / 255.0 alpha:1.0]);
+    _message.layer.cornerRadius = 26.0;
+    _message.layer.shadowColor = UIColor.blackColor.CGColor;
+    _message.layer.shadowOpacity = 0.08;
+    _message.layer.shadowRadius = 14.0;
+    _message.layer.shadowOffset = CGSizeMake(0.0, 4.0);
+    _message.translatesAutoresizingMaskIntoConstraints = NO;
+    [_message addSubview:row];
+    [gCover addSubview:_message];
 
     // As wide as its longest line from the start, so it keeps still between screens.
     CGFloat widest = 0.0;
     for (NSUInteger index = 0; index < _steps.count; index++) widest = MAX(widest, PDTWidth([self lineAt:index], _line.font));
     [NSLayoutConstraint activateConstraints:@[
-        [_pill.centerXAnchor constraintEqualToAnchor:gCover.centerXAnchor],
-        [_pill.topAnchor constraintEqualToAnchor:gCover.safeAreaLayoutGuide.topAnchor constant:8.0],
-        [_pill.leadingAnchor constraintGreaterThanOrEqualToAnchor:gCover.leadingAnchor constant:16.0],
-        [row.topAnchor constraintEqualToAnchor:_pill.topAnchor constant:10.0],
-        [row.bottomAnchor constraintEqualToAnchor:_pill.bottomAnchor constant:-10.0],
-        [row.leadingAnchor constraintEqualToAnchor:_pill.leadingAnchor constant:20.0],
-        [row.trailingAnchor constraintEqualToAnchor:_pill.trailingAnchor constant:-10.0],
+        [_message.centerXAnchor constraintEqualToAnchor:gCover.centerXAnchor],
+        [_message.topAnchor constraintEqualToAnchor:gCover.safeAreaLayoutGuide.topAnchor constant:8.0],
+        [_message.leadingAnchor constraintGreaterThanOrEqualToAnchor:gCover.leadingAnchor constant:16.0],
+        [row.topAnchor constraintEqualToAnchor:_message.topAnchor constant:10.0],
+        [row.bottomAnchor constraintEqualToAnchor:_message.bottomAnchor constant:-10.0],
+        [row.leadingAnchor constraintEqualToAnchor:_message.leadingAnchor constant:20.0],
+        [row.trailingAnchor constraintEqualToAnchor:_message.trailingAnchor constant:-10.0],
         [_line.widthAnchor constraintGreaterThanOrEqualToConstant:widest],
         [cancel.widthAnchor constraintEqualToConstant:PDTWidth(@"Cancel", cancel.titleLabel.font) + 24.0],
         [cancel.heightAnchor constraintEqualToConstant:32.0],
     ]];
-    gCover.hidden = NO;
-    [gCover layoutIfNeeded];
-    UIView *pill = _pill;
-    pill.transform = PDTAbove(pill);
-    PDTSlide(^{ pill.transform = CGAffineTransformIdentity; }, nil);
 }
 
 - (void)hideCover {
     UIWindow *cover = gCover;
-    UIView *pill = _pill;
+    UIView *message = _message;
+    BOOL toast = _line == nil;
     gCover = nil;
-    _pill = nil;
+    _message = nil;
     _line = nil;
     cover.userInteractionEnabled = NO;
-    PDTSlide(^{ pill.transform = PDTAbove(pill); }, ^(BOOL finished) { cover.hidden = YES; });
+    PDTSlide(message, NO, ^(BOOL finished) {
+        cover.hidden = YES;
+        if (toast) [PDTToasts() dismissToast:NO];
+    });
 }
 
 - (NSString *)lineAt:(NSUInteger)index {
@@ -492,6 +619,7 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
                 opened(@"Home showed no feed");
                 return;
             }
+            PDTProbeNoteHome(PDTMainWindow());
             [tour page:feed left:kPDTFeedPages wait:kPDTPage then:^{
                 UITabBarController *tabs = PDTTabBar();
                 UIViewController *home = PDTHomeTab();
@@ -678,59 +806,6 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     return step;
 }
 
-// Home's bar as it shows, then Following and News chosen as a person would, each feed paged
-// once and For You chosen again. The probe measures what each feed brings.
-- (PDTTourStep *)homeTabsStep {
-    PDTTourStep *step = [self step:PDTScreenHomeTabs label:@"Home tabs" estimate:12.0];
-    __weak PDTTour *tour = self;
-    __block BOOL visited = NO;
-    step.open = ^(void (^opened)(NSString *)) {
-        [tour goHomeThen:^{
-            UIView *home = PDTHomeTab().view;
-            PDTProbeNoteHomeTabs([@"bar: " stringByAppendingString:PDTProbeHomeBar(home)]);
-            NSUInteger before = PDTCompatResponseCount(PDTHomeTabAnswers());
-            NSString *how = PDTProbeTapHomeTab(home, @"Following");
-            PDTProbeNoteHomeTabs([@"Following: " stringByAppendingString:how ?: @"not found in the bar"]);
-            [tour wait:how ? kPDTOpening : 0.0
-                 until:^BOOL { return PDTCompatResponseCount(PDTHomeTabAnswers()) > before; }
-                  then:^(BOOL ready) {
-                if (how) PDTProbeNoteHomeTabs([@"Following answered by " stringByAppendingString:
-                                                       ready ? PDTProbeLastFeed() : @"nothing"]);
-                [tour page:PDTMainList(PDTTopController().view) left:ready ? 2 : 0 wait:kPDTPage then:^{
-                    [tour newsThen:^{
-                        visited = YES;
-                        PDTTell(PDTHomeScreen(), @"selectForYouFeed");
-                        opened(nil);
-                    }];
-                }];
-            }];
-        }];
-    };
-    step.shows = ^BOOL { return visited; };
-    step.close = ^{
-        PDTTell(PDTHomeScreen(), @"selectForYouFeed");
-        [tour goHome];
-    };
-    return step;
-}
-
-// News chosen on Home's own screen, where Reddit has it, then its feed paged once.
-- (void)newsThen:(dispatch_block_t)next {
-    UIViewController *home = PDTHomeScreen();
-    SEL news = NSSelectorFromString(@"selectNewsFeedWithDeeplinkURL:");
-    NSURL *url = [NSURL URLWithString:@"https://www.reddit.com/news"];
-    NSUInteger before = PDTCompatResponseCount(PDTHomeTabAnswers());
-    BOOL switched = [home respondsToSelector:news] && ((BOOL (*)(id, SEL, id))objc_msgSend)(home, news, url);
-    PDTProbeNoteHomeTabs(switched ? @"News: Home switched to it" : @"News: Home did not switch");
-    [self wait:switched ? kPDTOpening : 0.0
-         until:^BOOL { return PDTCompatResponseCount(PDTHomeTabAnswers()) > before; }
-          then:^(BOOL ready) {
-        if (switched) PDTProbeNoteHomeTabs([@"News answered by " stringByAppendingString:
-                                                    ready ? PDTProbeLastFeed() : @"nothing"]);
-        [self page:PDTMainList(PDTTopController().view) left:ready ? 1 : 0 wait:kPDTPage then:next];
-    }];
-}
-
 // A long press on the You tab as Reddit receives one; what it opens is closed after.
 - (PDTTourStep *)youStep {
     PDTTourStep *step = [self step:PDTScreenYou label:@"You tab" estimate:3.0];
@@ -753,7 +828,7 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
 
 - (NSArray<PDTTourStep *> *)steps:(BOOL)everything {
     NSArray<PDTTourStep *> *all = @[ [self homeStep], [self postStep], [self inboxStep], [self menuStep],
-                                     [self returnStep], [self popularStep], [self homeTabsStep], [self youStep] ];
+                                     [self returnStep], [self popularStep], [self youStep] ];
     NSMutableArray<PDTTourStep *> *kept = [NSMutableArray array];
     for (PDTTourStep *step in all) {
         if ([PDTProofScreen(step.screen) isEqualToString:kPDTClosed]) continue;
@@ -793,7 +868,7 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
         return;
     }
     PDTTourStep *step = _steps[_index];
-    _line.text = [self lineAt:_index];
+    [self say:[self lineAt:_index]];
     [NSUserDefaults.standardUserDefaults setObject:step.screen forKey:kPDTStepKey];
     _started = [NSDate date];
     step.open(^(NSString *reason) {
