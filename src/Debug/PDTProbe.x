@@ -1,5 +1,6 @@
 #import "PDTProbe.h"
-#import "PDTSingleHome.h"
+#import "PDTExperiments.h"
+#import "PDTHomeFeed.h"
 
 #if PRIMEDIT_DEBUG
 
@@ -7,7 +8,6 @@
 #import <objc/runtime.h>
 
 static const NSUInteger kPDTProbeMostLines = 30;
-static const NSUInteger kPDTProbeMostPosts = 600;
 static const int kPDTProbeDeepest = 14;
 
 static NSObject *gProbeLock;
@@ -15,20 +15,19 @@ static CFAbsoluteTime gProbeStart;
 static NSMutableDictionary<NSString *, NSString *> *gExperiments;
 static NSMutableDictionary<NSString *, NSNumber *> *gExperimentAnswers;
 static NSMutableOrderedSet<NSString *> *gExperiences;
-static NSMutableSet<NSString *> *gFollowed;
-static NSMutableDictionary<NSString *, NSMutableDictionary *> *gFeeds;
-static NSMutableArray<NSString *> *gFeedOrder;
+static NSCountedSet<NSString *> *gFeedsAsked;
+static NSCountedSet<NSString *> *gFeedsRead;
 static NSMutableArray<NSString *> *gScreens;
 static NSMutableSet<NSString *> *gScreenKeys;
 static NSMutableArray<NSString *> *gViews;
 static NSMutableArray<NSString *> *gHome;
 
-// The experiments behind Home's bar and behind the new cards, pop-ups and counts.
+// The experiments behind Home, its reloads and the pop-ups, as Reddit set them for the account.
 static NSArray<NSString *> *PDTProbeExperiments(void) {
-    return @[ @"ios_for_you_following", @"ios_home_popular_tab", @"ios_news_feed_home_tab", @"ios_following_feed_cuj",
-              @"ios_share_nudge_v2_gate", @"ios_share_count_display", @"ios_devvit_home_daily_games",
-              @"ios_devvit_up_next_enabled", @"ios_posting_from_top_feed", @"ios_comment_from_feed_cta",
-              @"ios_incognito_nux" ];
+    return @[ @"ios_for_you_following", @"ios_home_feed_defer_query", @"ios_home_feed_cache_prefetch_infra",
+              @"ios_home_feed_show_last_session_cache", @"ios_home_feed_show_bg_prefetch_cache",
+              @"ios_ads_feed_refresh_timeouts", @"ios_disable_feed_refresh_on_appear", @"ios_share_nudge_save",
+              @"ios_share_nudge_post_creation", @"ios_share_nudge_v2_gate", @"ios_incognito_nux" ];
 }
 
 #pragma mark - Words
@@ -67,11 +66,6 @@ static NSString *PDTProbeCompact(id value) {
     return PDTProbeCut(text ?: @"?", 160);
 }
 
-static NSString *PDTProbeCommunity(NSString *name) {
-    NSString *lower = name.lowercaseString;
-    return [lower hasPrefix:@"r/"] ? [lower substringFromIndex:2] : lower;
-}
-
 static id PDTProbeParse(NSString *text) {
     NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
     return data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
@@ -92,7 +86,7 @@ static void PDTProbeWalk(id value, NSString *path, int depth, void (^visit)(NSDi
     }];
 }
 
-#pragma mark - Experiments and the communities followed
+#pragma mark - Experiments
 
 // An experiment of the list, as a key or as the name inside an entry, with what Reddit set.
 static void PDTProbeFindExperiments(id root, NSString *operation) {
@@ -131,27 +125,14 @@ static void PDTProbeFindExperiences(id root) {
     });
 }
 
-static void PDTProbeFindFollowed(id root, BOOL list) {
-    PDTProbeWalk(root, @"", 0, ^(NSDictionary *dict, NSString *path) {
-        id name = dict[@"name"];
-        BOOL followed = [dict[@"isSubscribed"] isEqual:@YES] || (list && [dict[@"__typename"] isEqual:@"Subreddit"]);
-        if (![name isKindOfClass:NSString.class] || !followed) return;
-        @synchronized (gProbeLock) {
-            [gFollowed addObject:PDTProbeCommunity(name)];
-        }
-    });
-}
-
 void PDTProbeIgnoredAnswer(NSString *operation, NSString *body, NSData *data) {
     BOOL experiments = [operation containsString:@"Experiment"] || [operation containsString:@"DynamicConfig"];
     BOOL experiences = [operation containsString:@"UXExperience"];
-    BOOL followed = [operation isEqualToString:@"FetchSubscribedSubreddits"];
-    if (!experiments && !experiences && !followed) return;
+    if (!experiments && !experiences) return;
     id answer = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     @synchronized (gProbeLock) {
         gExperimentAnswers[operation] = @(gExperimentAnswers[operation].integerValue + 1);
     }
-    if (followed) PDTProbeFindFollowed(answer, YES);
     if (experiences) PDTProbeFindExperiences(answer);
     if (!experiments) return;
     PDTProbeFindExperiments(answer, operation);
@@ -159,121 +140,46 @@ void PDTProbeIgnoredAnswer(NSString *operation, NSString *body, NSData *data) {
     if (sent) PDTProbeFindExperiments(sent, [operation stringByAppendingString:@" (sent)"]);
 }
 
-#pragma mark - Feeds
+#pragma mark - Home's requests
 
-static BOOL PDTProbeIsFeed(NSString *operation) {
-    if (![operation containsString:@"Feed"]) return NO;
-    for (NSString *other in @[ @"Details", @"Preference", @"Setting", @"Badge" ])
-        if ([operation containsString:other]) return NO;
-    return YES;
+// Every request for a feed of Home, whichever way Reddit sends it, against those whose answer
+// the filters read: a difference is a page that reached Reddit as it came.
+static NSString *PDTProbeHomeOperation(NSURLRequest *request) {
+    if (![request.URL.host hasPrefix:@"gql"] || PDTIsFollowingRequest(request)) return nil;
+    NSString *name = [request valueForHTTPHeaderField:@"X-APOLLO-OPERATION-NAME"];
+    if (!name && request.HTTPBody) {
+        NSDictionary *body = [NSJSONSerialization JSONObjectWithData:request.HTTPBody options:0 error:nil];
+        name = [body isKindOfClass:NSDictionary.class] ? body[@"operationName"] : nil;
+    }
+    if (![name isKindOfClass:NSString.class]) return nil;
+    return [name hasPrefix:@"HomeFeed"] || [name isEqualToString:@"FollowingFeed"] ? name : nil;
 }
 
-// The variables a request was sent with; cursors only by name.
-static NSString *PDTProbeVariables(NSString *body) {
-    id request = PDTProbeParse(body);
-    NSDictionary *variables = [request isKindOfClass:NSDictionary.class] ? request[@"variables"] : nil;
-    if (![variables isKindOfClass:NSDictionary.class]) return @"no variables";
-    NSMutableArray<NSString *> *parts = [NSMutableArray array];
-    for (NSString *key in [variables.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
-        NSString *lower = key.lowercaseString;
-        BOOL cursor = [lower containsString:@"after"] || [lower containsString:@"cursor"];
-        [parts addObject:[NSString stringWithFormat:@"%@=%@", key, cursor ? @"\u2026" : PDTProbeBrief(variables[key])]];
-    }
-    NSDictionary *context = variables[@"feedContextInput"];
-    if ([context isKindOfClass:NSDictionary.class]) {
-        for (NSString *key in @[ @"experimentOverrides", @"homeVariant" ]) {
-            NSString *asked = context[key] ? PDTProbeCompact(context[key]) : @"absent";
-            [parts insertObject:[NSString stringWithFormat:@"%@=%@", key, asked] atIndex:0];
+%hook NSURLSessionTask
+- (void)resume {
+    NSString *name = self.state == NSURLSessionTaskStateSuspended ? PDTProbeHomeOperation(self.originalRequest) : nil;
+    if (name) {
+        @synchronized (gProbeLock) {
+            [gFeedsAsked addObject:name];
         }
     }
-    return [parts componentsJoinedByString:@" "];
+    %orig;
 }
+%end
 
-// The first list of cards in an answer, with where it sits.
-static NSArray *PDTProbeEdges(NSDictionary *json, NSMutableString *where) {
-    NSMutableArray *queue = [NSMutableArray arrayWithObject:@[ json[@"data"] ?: json, @"data" ]];
-    for (NSUInteger index = 0; index < queue.count && index < 400; index++) {
-        id value = queue[index][0];
-        NSString *path = queue[index][1];
-        if (![value isKindOfClass:NSDictionary.class]) continue;
-        if ([value[@"edges"] isKindOfClass:NSArray.class]) {
-            [where setString:[path stringByAppendingString:@".edges"]];
-            return value[@"edges"];
-        }
-        for (NSString *key in (NSDictionary *)value)
-            if ([value[key] isKindOfClass:NSDictionary.class])
-                [queue addObject:@[ value[key], [NSString stringWithFormat:@"%@.%@", path, key] ]];
-    }
-    return nil;
-}
-
-// The first post under a card, its community, and whether the account follows it.
-static void PDTProbePostIn(id value, int depth, NSMutableDictionary *found) {
-    if (depth > 8) return;
-    if ([value isKindOfClass:NSArray.class]) {
-        for (id child in (NSArray *)value) PDTProbePostIn(child, depth + 1, found);
-        return;
-    }
-    if (![value isKindOfClass:NSDictionary.class]) return;
-    NSDictionary *dict = value;
-    id identifier = dict[@"id"];
-    if (!found[@"post"] && [identifier isKindOfClass:NSString.class] && [identifier hasPrefix:@"t3_"])
-        found[@"post"] = identifier;
-    NSDictionary *subreddit = [dict[@"subreddit"] isKindOfClass:NSDictionary.class] ? dict[@"subreddit"] : nil;
-    if (!found[@"community"] && [subreddit[@"name"] isKindOfClass:NSString.class])
-        found[@"community"] = PDTProbeCommunity(subreddit[@"name"]);
-    id followed = dict[@"isSubscribed"];
-    if (!found[@"followed"] && [followed isKindOfClass:NSNumber.class]) found[@"followed"] = followed;
-    for (id child in dict.allValues) PDTProbePostIn(child, depth + 1, found);
-}
-
-static void PDTProbeFeedAnswer(NSString *operation, NSString *body, NSDictionary *json) {
-    NSMutableString *where = [NSMutableString string];
-    NSArray *edges = PDTProbeEdges(json, where);
-    NSString *variables = PDTProbeVariables(body);
-    NSUInteger recommended = 0, yes = 0, no = 0;
-    NSMutableDictionary<NSString *, NSNumber *> *types = [NSMutableDictionary dictionary];
-    NSMutableArray<NSArray<NSString *> *> *posts = [NSMutableArray array];
-    for (id edge in edges) {
-        id node = [edge isKindOfClass:NSDictionary.class] ? ((NSDictionary *)edge)[@"node"] : nil;
-        NSDictionary *card = [node isKindOfClass:NSDictionary.class] ? node : edge;
-        if (![card isKindOfClass:NSDictionary.class]) continue;
-        NSString *type = [card[@"__typename"] isKindOfClass:NSString.class] ? card[@"__typename"] : @"?";
-        types[type] = @(types[type].integerValue + 1);
-        if ([card[@"recommendationContext"] isKindOfClass:NSDictionary.class]) recommended++;
-        NSMutableDictionary *found = [NSMutableDictionary dictionary];
-        PDTProbePostIn(card, 0, found);
-        if (found[@"post"]) [posts addObject:@[ found[@"post"], found[@"community"] ?: @"" ]];
-        if (found[@"followed"]) [found[@"followed"] boolValue] ? yes++ : no++;
-    }
+void PDTProbeAnswer(NSString *operation) {
     @synchronized (gProbeLock) {
-        NSMutableDictionary *stats = gFeeds[operation];
-        if (!stats) {
-            stats = [@{@"answers" : @0, @"cards" : @0, @"recommended" : @0, @"yes" : @0, @"no" : @0,
-                       @"types" : [NSMutableDictionary dictionary], @"variables" : [NSMutableOrderedSet orderedSet],
-                       @"posts" : [NSMutableArray array], @"where" : where.length ? [where copy] : @"no list"}
-                    mutableCopy];
-            gFeeds[operation] = stats;
-            [gFeedOrder addObject:operation];
-        }
-        stats[@"answers"] = @([stats[@"answers"] integerValue] + 1);
-        stats[@"cards"] = @([stats[@"cards"] integerValue] + edges.count);
-        stats[@"recommended"] = @([stats[@"recommended"] integerValue] + recommended);
-        stats[@"yes"] = @([stats[@"yes"] integerValue] + yes);
-        stats[@"no"] = @([stats[@"no"] integerValue] + no);
-        NSMutableDictionary *allTypes = stats[@"types"];
-        for (NSString *type in types) allTypes[type] = @([allTypes[type] integerValue] + types[type].integerValue);
-        NSMutableOrderedSet *sent = stats[@"variables"];
-        if (sent.count < 3) [sent addObject:variables];
-        NSMutableArray *kept = stats[@"posts"];
-        for (NSArray *post in posts)
-            if (kept.count < kPDTProbeMostPosts) [kept addObject:post];
+        [gFeedsRead addObject:operation];
     }
 }
 
-void PDTProbeAnswer(NSString *operation, NSString *body, NSDictionary *json) {
-    PDTProbeFindFollowed(json, NO);
-    if (PDTProbeIsFeed(operation)) PDTProbeFeedAnswer(operation, body, json);
+static NSString *PDTProbeRequestsText(void) {
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *name in gFeedsAsked)
+        [lines addObject:[NSString stringWithFormat:@"%@: asked %lu times, read %lu times", name,
+                                                    (unsigned long)[gFeedsAsked countForObject:name],
+                                                    (unsigned long)[gFeedsRead countForObject:name]]];
+    return lines.count ? [lines componentsJoinedByString:@"\n"] : @"no page of Home was asked for";
 }
 
 #pragma mark - Home's bar
@@ -393,59 +299,12 @@ static void PDTProbeView(UIView *view) {
 
 #pragma mark - Report
 
-static NSString *PDTProbeFeedText(NSString *operation, NSDictionary *stats, NSSet<NSString *> *followed) {
-    NSDictionary<NSString *, NSNumber *> *types = stats[@"types"];
-    NSArray<NSString *> *order = [types keysSortedByValueUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) {
-        return [b compare:a];
-    }];
-    NSMutableArray<NSString *> *kinds = [NSMutableArray array];
-    for (NSString *type in order)
-        if (kinds.count < 6) [kinds addObject:[NSString stringWithFormat:@"%@ \u00d7%@", type, types[type]]];
-    NSArray<NSArray<NSString *> *> *posts = stats[@"posts"];
-    NSUInteger fromFollowed = 0;
-    for (NSArray<NSString *> *post in posts)
-        if ([followed containsObject:post[1]]) fromFollowed++;
-    NSString *mine = [NSString stringWithFormat:@"%lu posts", (unsigned long)posts.count];
-    if (followed.count)
-        mine = [NSString stringWithFormat:@"%lu of %lu posts from followed communities", (unsigned long)fromFollowed,
-                                          (unsigned long)posts.count];
-    NSString *flags = [NSString stringWithFormat:@"isSubscribed yes %@ / no %@", stats[@"yes"], stats[@"no"]];
-    NSMutableString *text = [NSMutableString stringWithFormat:@"%@ \u00d7%@ at %@", operation, stats[@"answers"],
-                                                              stats[@"where"]];
-    [text appendFormat:@" \u00b7 %@ cards (%@) \u00b7 %@ tagged recommended \u00b7 %@ \u00b7 %@", stats[@"cards"],
-                       [kinds componentsJoinedByString:@", "], stats[@"recommended"], mine, flags];
-    for (NSString *sent in (NSOrderedSet *)stats[@"variables"]) [text appendFormat:@"\n    sent %@", sent];
-    return text;
-}
-
-// Posts that two feeds both brought, for each pair with Home's own feed.
-static NSString *PDTProbeOverlaps(NSDictionary<NSString *, NSMutableDictionary *> *feeds, NSArray<NSString *> *order) {
-    NSMutableArray<NSString *> *lines = [NSMutableArray array];
-    NSMutableSet<NSString *> *home = [NSMutableSet set];
-    for (NSArray *post in feeds[@"HomeFeedSdui"][@"posts"]) [home addObject:post[0]];
-    for (NSString *operation in order) {
-        if ([operation isEqualToString:@"HomeFeedSdui"] || !home.count) continue;
-        NSMutableSet<NSString *> *mine = [NSMutableSet set];
-        for (NSArray *post in feeds[operation][@"posts"]) [mine addObject:post[0]];
-        if (!mine.count) continue;
-        NSUInteger total = mine.count;
-        [mine intersectSet:home];
-        [lines addObject:[NSString stringWithFormat:@"%@: %lu of its %lu posts also came in HomeFeedSdui", operation,
-                                                    (unsigned long)mine.count, (unsigned long)total]];
-    }
-    return [lines componentsJoinedByString:@"\n"];
-}
-
 NSString *PDTProbeReport(void) {
     NSMutableString *text = [NSMutableString string];
     @synchronized (gProbeLock) {
-        [text appendFormat:@"\n--- probe: Home ---\n%@\n%@\n", PDTSingleHomeText(),
+        [text appendFormat:@"\n--- Home feed ---\n%@\n%@\n%@\n", PDTHomeFeedText(), PDTProbeRequestsText(),
                            gHome.count ? [gHome componentsJoinedByString:@"\n"] : @"not checked yet"];
-        for (NSString *operation in gFeedOrder)
-            [text appendFormat:@"%@\n", PDTProbeFeedText(operation, gFeeds[operation], gFollowed)];
-        NSString *overlaps = PDTProbeOverlaps(gFeeds, gFeedOrder);
-        if (overlaps.length) [text appendFormat:@"%@\n", overlaps];
-        [text appendFormat:@"followed communities known: %lu\n", (unsigned long)gFollowed.count];
+        [text appendFormat:@"\n--- experiments read as off ---\n%@\n", PDTExperimentsText()];
         [text appendString:@"\n--- probe: experiments ---\n"];
         for (NSString *name in PDTProbeExperiments())
             [text appendFormat:@"%@: %@\n", name, gExperiments[name] ?: @"not seen"];
@@ -467,9 +326,8 @@ NSString *PDTProbeReport(void) {
     gExperiments = [NSMutableDictionary dictionary];
     gExperimentAnswers = [NSMutableDictionary dictionary];
     gExperiences = [NSMutableOrderedSet orderedSet];
-    gFollowed = [NSMutableSet set];
-    gFeeds = [NSMutableDictionary dictionary];
-    gFeedOrder = [NSMutableArray array];
+    gFeedsAsked = [NSCountedSet set];
+    gFeedsRead = [NSCountedSet set];
     gScreens = [NSMutableArray array];
     gScreenKeys = [NSMutableSet set];
     gViews = [NSMutableArray array];

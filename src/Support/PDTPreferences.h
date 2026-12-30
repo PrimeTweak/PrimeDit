@@ -9,6 +9,7 @@ static inline BOOL PDTPrefBool(NSString *key, BOOL fallback) {
     return [defaults objectForKey:key] ? [defaults boolForKey:key] : fallback;
 }
 
+#define kPrimeDitHomeTabsDisabled @"kPrimeDitHomeTabsDisabled"
 #define kPrimeDitPromoted @"kPrimeDitPromoted"
 #define kPrimeDitRecommended @"kPrimeDitRecommended"
 #define kPrimeDitNSFW @"kPrimeDitNSFW"

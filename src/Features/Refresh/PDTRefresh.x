@@ -1,6 +1,8 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <dlfcn.h>
+#import <mach/mach.h>
 #import "PDTPreferences.h"
 #import "PDTCompatibility.h"
 #import "PDTTabs.h"
@@ -321,9 +323,70 @@ static Class PDTImplementer(Class cls, SEL sel) {
     return cls;
 }
 
+#pragma mark - Reloads when the app comes back
+
+// Reddit 2026.50 reloads its feeds when the app was away for a while, 30 minutes unless it tries
+// another delay. Each feed does it in a Swift method that only a table of its protocol names,
+// so the method is replaced in that table.
+typedef __attribute__((swiftcall)) void (*PDTFeedMethod)(const void *event, const void *type, const void *table,
+                                                         __attribute__((swift_context)) void *feed);
+static PDTFeedMethod orig_feedAppReturned;
+
+#if PRIMEDIT_DEBUG
+static const CFTimeInterval kPDTLongestDelay = 30.0 * 60.0;
+static CFAbsoluteTime gAppLeftTime;
+
+// Only an absence that every delay Reddit tries is shorter than proves something.
+static void PDTNoteAppReturn(void) {
+    CFTimeInterval away = gAppLeftTime ? CFAbsoluteTimeGetCurrent() - gAppLeftTime : 0;
+    PDTHomeEvent([NSString stringWithFormat:@"a feed heard of the return, %.0f min away%@", away / 60.0,
+                                            gKeepHomeFeed ? @" (held)" : @""]);
+    PDTCOMPAT_REACHED(PDTCompatKeepHomeFeed, @"app return");
+    if (away < kPDTLongestDelay) return;
+    if (gKeepHomeFeed) {
+        PDTCOMPAT_ACTED(PDTCompatKeepHomeFeed, @"Reload held after %.0f min away", away / 60.0);
+    } else {
+        PDTCOMPAT_READY(PDTCompatKeepHomeFeed);
+    }
+}
+#endif
+
+static __attribute__((swiftcall)) void PDTFeedAppReturned(const void *event, const void *type, const void *table,
+                                                          __attribute__((swift_context)) void *feed) {
+#if PRIMEDIT_DEBUG
+    PDTNoteAppReturn();
+#endif
+    if (!gKeepHomeFeed) orig_feedAppReturned(event, type, table, feed);
+}
+
+static BOOL PDTIsRedditCode(const void *address) {
+    Dl_info info;
+    return address && dladdr(address, &info) && info.dli_fname &&
+           [@(info.dli_fname) hasPrefix:NSBundle.mainBundle.bundlePath];
+}
+
+static void PDTReplaceFeedAppReturn(void) {
+    const void *protocol = dlsym(RTLD_DEFAULT, "$s17AppEventResponder0a15DidBecomeActiveC0Mp");
+    const void *const *(*tableFor)(const void *, const void *) =
+            (const void *const *(*)(const void *, const void *))dlsym(RTLD_DEFAULT, "swift_conformsToProtocol");
+    Class feed = NSClassFromString(@"_TtC12FeedKit_Core17FeedListViewModel");
+    const void **table = protocol && tableFor && feed ? (const void **)tableFor((__bridge const void *)feed, protocol)
+                                                      : NULL;
+    // The table starts with its own description; the protocol's one method follows.
+    if (!table || !PDTIsRedditCode(table[1])) {
+        PDTCOMPAT_FAIL(PDTCompatKeepHomeFeed, @"The reload when the app comes back was not found");
+        return;
+    }
+    vm_address_t page = (vm_address_t)&table[1] & ~(vm_address_t)(vm_page_size - 1);
+    if (vm_protect(mach_task_self(), page, vm_page_size, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) return;
+    orig_feedAppReturned = (PDTFeedMethod)table[1];
+    table[1] = (const void *)PDTFeedAppReturned;
+}
+
 static void PDTInstallKeepFeedHooks(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        PDTReplaceFeedAppReturn();
         // Reddit 2026.50's FeedPresenter inherits fetchData: the class that implements it is wrapped.
         SEL fetch = NSSelectorFromString(@"fetchData");
         PDTSwizzleRefreshMethod(PDTImplementer(NSClassFromString(@"FeedPresenter"), fetch), fetch, PDTRefreshHookKeepFeed);
@@ -434,6 +497,12 @@ static void PDTRefreshPrefsChanged(CFNotificationCenterRef center, void *observe
                                                      queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *note) {
         PDTHomeReturned(@"Reddit back on screen");
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification
+                                                    object:nil
+                                                     queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(NSNotification *note) {
+        gAppLeftTime = CFAbsoluteTimeGetCurrent();
     }];
 #endif
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), &kPDTRefreshObserver,

@@ -341,24 +341,6 @@ static UIView *PDTRedditToast(NSString *text, NSString *button, dispatch_block_t
     return nil;
 }
 
-// What Reddit made of the toast, for the copied report.
-static NSString *PDTToastText(UIView *toast) {
-    NSMutableArray<NSString *> *parts = [NSMutableArray arrayWithObject:NSStringFromCGRect(toast.frame)];
-    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:toast];
-    for (NSUInteger index = 0; index < queue.count && index < 200; index++) {
-        UIView *view = queue[index];
-        if (view.hidden || view.alpha < 0.01) continue;
-        if ([view isKindOfClass:UILabel.class] && ((UILabel *)view).text.length) {
-            UILabel *label = (UILabel *)view;
-            [parts addObject:[NSString stringWithFormat:@"\u201c%@\u201d %@ %.0f %@", label.text, label.font.fontName,
-                                                        label.font.pointSize,
-                                                        NSStringFromCGRect([label convertRect:label.bounds toView:toast])]];
-        }
-        [queue addObjectsFromArray:view.subviews];
-    }
-    return [@"toast " stringByAppendingString:[parts componentsJoinedByString:@" \u00b7 "]];
-}
-
 // Rounded to 5 seconds, since what Reddit loads makes it vary.
 static NSString *PDTSeconds(NSTimeInterval seconds) {
     return [NSString stringWithFormat:@"%ld s", (long)MAX((NSInteger)round(seconds / 5.0) * 5, 5)];
@@ -449,7 +431,6 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
 - (void)say:(NSString *)text {
     if (gCover == nil) return;
     BOOL first = _message == nil;
-    CGFloat height = _message.bounds.size.height;
     if (_line == nil) {
         [_message removeFromSuperview];
         __weak PDTTour *tour = self;
@@ -464,7 +445,6 @@ static NSString *PDTSeconds(NSTimeInterval seconds) {
     }
     _line.text = text;
     [gCover layoutIfNeeded];
-    if (_line == nil && _message.bounds.size.height != height) [self note:PDTToastText(_message)];
     if (first) PDTSlide(_message, YES, nil);
 }
 

@@ -91,6 +91,9 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
         NSString *prompts = @"_TtC47Notifications_NotificationsPrompting_ObjCBridge36PushNotificationPromptingManagerObjC";
         NSString *home = @"_TtC9Home_Impl24HomeScreenViewController";
         options = @[
+            PDTOption(PDTCompatHomeTabs, @"Feed", @"Home tabs", @[ @"PDTHomeFeed.m", @"PDTExperiments.m" ],
+                      @"Mixed Following into Home %@", PDTByScreen(@[ PDTScreenHome ], @"Home loaded no page"),
+                      network),
             PDTOption(PDTCompatPromoted, @"Feed", @"Promoted", @[ @"PDTFeedFilter.x", @"PDTInterface.x" ],
                       @"Removed ads %@", PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No ad came by"), network),
             PDTOption(PDTCompatRecommended, @"Feed", @"Recommended", feed, @"Removed recommended posts %@",
@@ -125,7 +128,7 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
                       @"Took awards off %@", PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No post came by"),
                       [PDTMembers(post, awards) arrayByAddingObjectsFromArray:PDTMembers(comment, awards)]),
             PDTOption(PDTCompatCounts, @"Posts & comments", @"Counts",
-                      @[ @"PDTFeedFilter.x", @"PDTAwardsAndScores.x" ], @"Hid vote counts %@",
+                      @[ @"PDTFeedFilter.x", @"PDTAwardsAndScores.x" ], @"Hid counts %@",
                       PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No post came by"),
                       @[ @[ post, @"isScoreHidden", @"m" ], @[ comment, @"isScoreHidden", @"m" ] ]),
             PDTOption(PDTCompatRemovedComments, @"Comments", @"Deleted & removed comments", feed,
@@ -138,7 +141,7 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
             PDTOption(PDTCompatThreadLines, @"Comments", @"Comment thread lines", @[ @"PDTInterface.x" ],
                       @"Colored thread lines %@", PDTByScreen(@[ PDTScreenPost ], @"No reply thread came by"),
                       @[ @[ threadLine, @"", @"k" ] ]),
-            PDTOption(PDTCompatNags, @"Interface", @"Pop-ups & nudges", @[ @"PDTInterface.x" ],
+            PDTOption(PDTCompatNags, @"Interface", @"Pop-ups & nudges", @[ @"PDTInterface.x", @"PDTExperiments.m" ],
                       @"Kept a pop-up away %@",
                       PDTByScreen(@[ PDTScreenHome, PDTScreenPost ], @"No pop-up came up"),
                       @[ @[ prompts, @"showUpvotePromptIfNeeded", @"m" ],
@@ -177,7 +180,8 @@ static NSArray<NSDictionary *> *PDTOptions(void) {
                       @"Kept Home in place %@",
                       PDTByScreen(@[ PDTScreenReturn ], @"Reddit did not reload Home on return"),
                       @[ @[ home, @"refreshActiveFeedWithReason:", @"m" ],
-                         @[ @"_TtC20FeedKit_LegacyBridge25BridgedFeedViewController", @"fetchData", @"m" ] ]),
+                         @[ @"_TtC20FeedKit_LegacyBridge25BridgedFeedViewController", @"fetchData", @"m" ],
+                         @[ @"_TtC12FeedKit_Core17FeedListViewModel", @"", @"k" ] ]),
             PDTOption(PDTCompatConfirmHomeRefresh, @"Refresh", @"Confirm Home refresh", @[ @"PDTRefresh.x", @"PDTTabs.x" ],
                       @"Asked before a refresh %@",
                       PDTByScreen(@[ PDTScreenHome ], @"Home was not at the top of its feed"),
@@ -206,6 +210,7 @@ static NSString *PDTShown(NSString *key, BOOL fallback, BOOL shownWhenOn) {
 static NSString *PDTState(PDTCompatOption option) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     switch (option) {
+        case PDTCompatHomeTabs: return PDTShown(kPrimeDitHomeTabsDisabled, YES, YES);
         case PDTCompatPromoted: return PDTShown(kPrimeDitPromoted, YES, YES);
         case PDTCompatRecommended: return PDTShown(kPrimeDitRecommended, NO, YES);
         case PDTCompatCommunityRecs: return PDTShown(kPrimeDitRecommendationCarousels, NO, YES);
@@ -454,18 +459,19 @@ NSArray<NSString *> *PDTCheckOwed(NSString *screen) {
     return owed;
 }
 
+// Forgets the proofs of the options whose code changed, and those of an option or a place gone since.
 void PDTCheckArm(void) {
-    NSMutableSet<NSString *> *stale = [NSMutableSet set];
+    NSMutableSet<NSString *> *current = [NSMutableSet set];
     for (NSDictionary *option in PDTOptions()) {
-        if (!PDTProofSourcesChanged(option[@"files"])) continue;
-        [stale addObjectsFromArray:option[@"proofs"]];
+        if (PDTProofSourcesChanged(option[@"files"])) continue;
+        [current addObjectsFromArray:option[@"proofs"]];
         for (NSString *path in option[@"paths"])
-            [stale addObject:PDTCompatPathProof([option[@"option"] integerValue], path)];
+            [current addObject:PDTCompatPathProof([option[@"option"] integerValue], path)];
     }
     BOOL filter = PDTProofSourcesChanged(@[ @"PDTFeedFilter.x", @"PDTDataPaths.x" ]);
-    if (stale.count == 0 && !filter) return;
     PDTProofForget(^BOOL(NSString *name) {
-        return [stale containsObject:name] || (filter && ([name hasPrefix:@"data "] || [name isEqualToString:kPDTTraffic]));
+        BOOL read = [name isEqualToString:kPDTTraffic] || [name hasPrefix:@"data "];
+        return read ? filter : ![current containsObject:name];
     });
 }
 

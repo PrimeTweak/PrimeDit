@@ -36,6 +36,7 @@ typedef NS_ENUM(NSInteger, PDTCompatOption) {
     PDTCompatSettingsButton,
     PDTCompatShopping,
     PDTCompatGameCards,
+    PDTCompatHomeTabs,
     PDTCompatOptionCount,
 };
 

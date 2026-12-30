@@ -37,7 +37,7 @@ NSString *PDTCompatProof(PDTCompatOption option) {
         @"ai answers", @"visited posts", @"keywords", @"subreddits", @"muted users", @"awards", @"counts",
         @"automod", @"removed comments", @"chat tab", @"games tab", @"launch tab", @"account switcher",
         @"compact tab bar", @"home position", @"home refresh", @"pull to refresh", @"nags", @"thread lines",
-        @"left menu", @"backup", @"settings button", @"shopping", @"game cards",
+        @"left menu", @"backup", @"settings button", @"shopping", @"game cards", @"home tabs",
     };
     return option > PDTCompatOptionNone && option < PDTCompatOptionCount ? names[option] : @"";
 }
@@ -68,16 +68,17 @@ NSArray<NSString *> *PDTCompatPaths(PDTCompatOption option) {
         case PDTCompatPromoted: return @[ @"feed", @"post page", @"ad slots" ];
         case PDTCompatAIAnswers: return @[ @"feed", @"post page", @"summaries", @"search" ];
         case PDTCompatAwards: return @[ @"posts", @"comments", @"models" ];
-        case PDTCompatCounts: return @[ @"posts", @"comments", @"action cells", @"models" ];
+        case PDTCompatCounts: return @[ @"posts", @"comments", @"action cells", @"shares & reposts", @"models" ];
         case PDTCompatAutoMod: return @[ @"comments", @"models" ];
         case PDTCompatKeywords:
         case PDTCompatSubreddits:
         case PDTCompatMutedUsers: return @[ @"feed", @"post page" ];
         case PDTCompatNags:
-            return @[ @"notification prompts", @"upvote prompt", @"tooltips", @"nudges", @"Answers offer",
-                      @"incognito tip" ];
+            return @[ @"notification prompts", @"upvote prompt", @"tooltips", @"nudges", @"share nudges",
+                      @"Answers offer", @"incognito tip" ];
         case PDTCompatChatTab: return @[ @"tab bar", @"tab counts", @"Inbox screen" ];
-        case PDTCompatKeepHomeFeed: return @[ @"Home screen", @"feeds" ];
+        case PDTCompatKeepHomeFeed: return @[ @"Home screen", @"feeds", @"app return" ];
+        case PDTCompatHomeTabs: return @[ @"one feed", @"first page", @"next pages" ];
         case PDTCompatShopping: return @[ @"feed", @"post page" ];
         case PDTCompatGameCards: return @[ @"feed", @"drawer" ];
         default: return @[];

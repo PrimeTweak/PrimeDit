@@ -29,7 +29,8 @@ PrimeDit adds the switches Reddit never had, inside Reddit’s own settings. On,
 ### Feed
 
 <table>
-<tbody><tr><td nowrap><img src="images/icons/promoted.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Promoted</b><br>Ads that look like posts.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/home-tabs.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Home tabs</b><br>For You and Following. Off, both come together in one Home feed, from the next time you open Reddit.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/promoted.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Promoted</b><br>Ads that look like posts.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/recommended.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Recommended</b><br>Posts Reddit adds from communities you don’t follow, like <em>Because you visited…</em></td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/community-recommendations.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Community recommendations</b><br>The carousels of communities to join.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/suggestion-cards.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Suggestion cards</b><br>Cards between posts: related posts, trending topics, AMAs, chat channels, news and prompts to post or comment.</td></tr></tbody>
@@ -53,7 +54,7 @@ PrimeDit adds the switches Reddit never had, inside Reddit’s own settings. On,
 
 <table>
 <tbody><tr><td nowrap><img src="images/icons/awards.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Awards</b><br>The awards on posts and comments.</td></tr></tbody>
-<tbody><tr><td nowrap><img src="images/icons/vote-counts.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Counts</b><br>The vote counts on posts and comments.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/vote-counts.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Counts</b><br>The vote, share and repost counts on posts and comments.</td></tr></tbody>
 </table>
 
 ### Comments
@@ -67,7 +68,7 @@ PrimeDit adds the switches Reddit never had, inside Reddit’s own settings. On,
 ### Interface
 
 <table>
-<tbody><tr><td nowrap><img src="images/icons/pop-ups-and-nudges.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Pop-ups &amp; nudges</b><br>Tooltips, Reddit Pro and Premium offers, nudges to post, and prompts about notifications or incognito.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/pop-ups-and-nudges.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Pop-ups &amp; nudges</b><br>Tooltips, Reddit Pro and Premium offers, nudges to post or share, and prompts about notifications or incognito.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/left-menu.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Left menu</b><br>Choose which sections of the left menu stay.</td></tr></tbody>
 </table>
 
@@ -84,7 +85,7 @@ PrimeDit adds the switches Reddit never had, inside Reddit’s own settings. On,
 ### Refresh
 
 <table>
-<tbody><tr><td nowrap><img src="images/icons/remember-home-position.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Remember Home position</b><br>Coming back to Home keeps your place instead of reloading the feed.</td></tr></tbody>
+<tbody><tr><td nowrap><img src="images/icons/remember-home-position.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0"><b>Remember Home position</b><br>Coming back to Home, or to Reddit, keeps your place instead of reloading the feed.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/confirm-home-refresh.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Confirm Home refresh</b><br>Tapping Home while you’re on it reloads the feed. This asks you first.</td></tr></tbody>
 <tbody><tr><td nowrap><img src="images/icons/confirm-pull-to-refresh.svg" alt="" width="36">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</td><td><b>Confirm pull to refresh</b><br>Asks before a pull to refresh reloads the feed.</td></tr></tbody>
 </table>
@@ -108,7 +109,7 @@ PrimeDit adds the switches Reddit never had, inside Reddit’s own settings. On,
 <table>
 <tbody><tr><td><b>Compatibility</b></td><td><img align="right" src="images/icon.png" alt="" width="5000" height="0">Reddit 2026.50.0, iOS 16.0 or later</td></tr></tbody>
 <tbody><tr><td><b>Language</b></td><td>English</td></tr></tbody>
-<tbody><tr><td><b>Data</b></td><td>Nothing is collected and no server is contacted. Your settings stay on your phone.</td></tr></tbody>
+<tbody><tr><td><b>Data</b></td><td>Nothing is collected and only Reddit’s own servers are contacted. Your settings stay on your phone.</td></tr></tbody>
 <tbody><tr><td><b>Files</b></td><td>IPA to sideload, rootless and rootful .deb</td></tr></tbody>
 <tbody><tr><td><b>Download</b></td><td><a href="../../releases">Releases</a></td></tr></tbody>
 <tbody><tr><td><b>License</b></td><td>Proprietary, free for personal use. See <code>LICENSE</code> and <code>THIRD_PARTY.md</code>.</td></tr></tbody>

@@ -1166,7 +1166,7 @@ static NSString *PDTLaunchTabName(void) {
 
 static NSArray<NSString *> *PDTConfigKeys(void) {
     return @[
-        kPrimeDitPromoted, kPrimeDitRecommended, kPrimeDitNSFW, kPrimeDitAwards,
+        kPrimeDitHomeTabsDisabled, kPrimeDitPromoted, kPrimeDitRecommended, kPrimeDitNSFW, kPrimeDitAwards,
         kPrimeDitScores, kPrimeDitAutoCollapseAutoMod, kPrimeDitRecommendationCarousels,
         kPrimeDitExtraFeedCards, kPrimeDitAIBoxes, kPrimeDitShopping, kPrimeDitGameCards,
         kPrimeDitSpoilers, kPrimeDitHideVisitedPosts,
@@ -2121,10 +2121,13 @@ static char kPDTSectionsKey;
 - (void)pdChooseLaunchTab;
 @end
 
+static NSString *const kPDTHomeTabsHelp = @"For You and Following. Off, both come together in one Home feed, "
+                                          @"from the next time you open Reddit.";
 static NSString *const kPDTSuggestionCardsHelp = @"Cards between posts: related posts, trending topics, AMAs, "
                                                  @"chat channels, news and prompts to post or comment.";
 static NSString *const kPDTNagsHelp =
-        @"Tooltips, Reddit Pro and Premium offers, nudges to post, and prompts about notifications or incognito.";
+        @"Tooltips, Reddit Pro and Premium offers, nudges to post or share, and prompts about notifications or "
+        @"incognito.";
 
 // Titles: a noun where the switch shows something, a verb where it makes something
 // happen. Help names a row by its key and adds one sentence for the info sheet.
@@ -2152,6 +2155,7 @@ static NSArray *PDTBuildMainSections(void) {
         @{
             @"title" : @"Feed",
             @"rows" : @[
+                PDTToggleRow(@"Home tabs", nil, @[ @"rpl3/home" ], kPrimeDitHomeTabsDisabled, YES, YES),
                 PDTToggleRow(@"Promoted", nil, @[ @"rpl3/ad" ], kPrimeDitPromoted, YES, YES),
                 PDTToggleRow(@"Recommended", nil, @[ @"rpl3/star" ], kPrimeDitRecommended, YES, NO),
                 PDTToggleRow(@"Community recommendations", nil, @[ @"rpl3/communities" ],
@@ -2167,6 +2171,7 @@ static NSArray *PDTBuildMainSections(void) {
                              NO),
               ],
             @"help" : @[
+                @[ kPrimeDitHomeTabsDisabled, kPDTHomeTabsHelp ],
                 @[
                     kPrimeDitRecommended,
                     @"Posts Reddit adds from communities you don\u2019t follow, like \u201CBecause you visited\u2026\u201D."
@@ -2198,7 +2203,7 @@ static NSArray *PDTBuildMainSections(void) {
                 PDTToggleRow(@"Awards", nil, @[ @"rpl3/award" ], kPrimeDitAwards, YES, NO),
                 PDTToggleRow(@"Counts", nil, @[ @"rpl3/upvote" ], kPrimeDitScores, YES, NO),
               ],
-            @"help" : @[ @[ kPrimeDitScores, @"Votes on posts and comments." ] ],
+            @"help" : @[ @[ kPrimeDitScores, @"Votes, shares and reposts on posts and comments." ] ],
         },
         @{
             @"title" : @"Comments",
@@ -2249,7 +2254,10 @@ static NSArray *PDTBuildMainSections(void) {
                              kPrimeDitConfirmPullToRefresh, NO, NO),
               ],
             @"help" : @[
-                @[ kPrimeDitKeepFeedOnTabReturn, @"Coming back to Home keeps your place instead of reloading the feed." ],
+                @[
+                    kPrimeDitKeepFeedOnTabReturn,
+                    @"Coming back to Home, or to Reddit, keeps your place instead of reloading the feed."
+                  ],
                 @[
                     kPrimeDitConfirmHomeRefresh,
                     @"Tapping Home while you\u2019re on it reloads the feed. This asks you first."
